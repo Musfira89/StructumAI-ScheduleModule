@@ -1,0 +1,223 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { toast } from "sonner";
+import api from "@/lib/api-client";
+import { useDependencyStore } from "@/lib/stores/dependency-store";
+import { useTaskStore } from "@/lib/stores/task-store";
+import type { Dependency, Task, TaskCreate, TaskUpdate } from "@/types";
+
+interface Envelope<T> {
+  data: T;
+  error: { message: string; code?: string } | null;
+  message: string;
+}
+
+type TaskPatch = Partial<Task & { task_uid: string }>;
+
+function applyTaskPatches(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string,
+  scheduleId: string,
+  patches?: TaskPatch[]
+) {
+  if (!patches?.length) return;
+  useTaskStore.getState().applyTaskPatches(patches);
+  queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+    current.map((task) => {
+      const patch = patches.find((entry) => entry.task_uid === task.task_uid);
+      return patch ? { ...task, ...patch } : task;
+    })
+  );
+}
+
+function setDependenciesCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string,
+  scheduleId: string,
+  dependencies?: Dependency[]
+) {
+  if (!dependencies) return;
+  useDependencyStore.getState().setDependencies(dependencies);
+  queryClient.setQueryData(["dependencies", projectId, scheduleId], dependencies);
+}
+
+export function useTasks(projectId: string, scheduleId: string) {
+  const setTasks = useTaskStore((state) => state.setTasks);
+  const query = useQuery({
+    queryKey: ["tasks", projectId, scheduleId],
+    queryFn: async () => {
+      const response = await api.get<Envelope<{ tasks: Task[] }>>(
+        `/projects/${projectId}/schedules/${scheduleId}/tasks`
+      );
+      return response.data.data.tasks;
+    },
+  });
+
+  useEffect(() => {
+    if (query.data) setTasks(query.data);
+  }, [query.data, setTasks]);
+
+  return query;
+}
+
+export function useDependencies(projectId: string, scheduleId: string) {
+  const setDependencies = useDependencyStore((state) => state.setDependencies);
+  const query = useQuery({
+    queryKey: ["dependencies", projectId, scheduleId],
+    queryFn: async () => {
+      const response = await api.get<Envelope<{ dependencies: Dependency[] }>>(
+        `/projects/${projectId}/schedules/${scheduleId}/dependencies`
+      );
+      return response.data.data.dependencies;
+    },
+  });
+
+  useEffect(() => {
+    if (query.data) setDependencies(query.data);
+  }, [query.data, setDependencies]);
+
+  return query;
+}
+
+export function useCreateTask(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: TaskCreate) => {
+      const response = await api.post<
+        Envelope<{ task: Task; patches?: TaskPatch[]; dependencies?: Dependency[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks`, input);
+      return response.data.data;
+    },
+    onMutate: () => {
+      toast.loading("Creating task...", { id: "task-create" });
+    },
+    onSuccess: (data) => {
+      toast.dismiss("task-create");
+      useTaskStore.getState().upsertTask(data.task);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+        [...current.filter((task) => task.task_uid !== data.task.task_uid), data.task].sort(
+          (a, b) => a.sort_order - b.sort_order
+        )
+      );
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+      toast.success("Task created");
+    },
+    onError: (error: any) => {
+      toast.dismiss("task-create");
+      toast.error(error?.response?.data?.message ?? "Failed to create task");
+    },
+  });
+}
+
+export function useUpdateTask(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ taskUid, patch }: { taskUid: string; patch: TaskUpdate }) => {
+      const response = await api.patch<
+        Envelope<{ task: Task; patches?: TaskPatch[]; dependencies?: Dependency[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`, patch);
+      return response.data.data;
+    },
+    onSuccess: (data) => {
+      useTaskStore.getState().upsertTask(data.task);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+        current.map((task) => (task.task_uid === data.task.task_uid ? data.task : task))
+      );
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.message ?? "Failed to update task");
+    },
+  });
+}
+
+export function useDeleteTask(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (taskUid: string) => {
+      const response = await api.delete<
+        Envelope<{ deleted_task_uids: string[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`);
+      return response.data.data;
+    },
+    onMutate: () => {
+      toast.loading("Deleting task...", { id: "task-delete" });
+    },
+    onSuccess: (data) => {
+      toast.dismiss("task-delete");
+      useTaskStore.getState().removeTasks(data.deleted_task_uids);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+        current.filter((task) => !data.deleted_task_uids.includes(task.task_uid))
+      );
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+      toast.success("Task deleted");
+    },
+    onError: (error: any) => {
+      toast.dismiss("task-delete");
+      toast.error(error?.response?.data?.message ?? "Failed to delete task");
+    },
+  });
+}
+
+export function useDeleteTasks(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (taskUids: string[]) => {
+      const response = await api.delete<
+        Envelope<{ deleted_task_uids: string[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks`, {
+        data: { task_uids: taskUids },
+      });
+      return response.data.data;
+    },
+    onMutate: () => {
+      toast.loading("Deleting tasks...", { id: "tasks-delete" });
+    },
+    onSuccess: (data) => {
+      toast.dismiss("tasks-delete");
+      useTaskStore.getState().removeTasks(data.deleted_task_uids);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+        current.filter((task) => !data.deleted_task_uids.includes(task.task_uid))
+      );
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+      toast.success("Tasks deleted");
+    },
+    onError: (error: any) => {
+      toast.dismiss("tasks-delete");
+      toast.error(error?.response?.data?.message ?? "Failed to delete tasks");
+    },
+  });
+}
+
+export function useUpdatePredecessors(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      taskUid,
+      predecessors,
+    }: {
+      taskUid: string;
+      predecessors: string;
+    }) => {
+      const response = await api.post<
+        Envelope<{ patches?: TaskPatch[]; dependencies: Dependency[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}/predecessors`, {
+        predecessors,
+      });
+      return response.data.data;
+    },
+    onSuccess: (data) => {
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.message ?? "Failed to update predecessors");
+    },
+  });
+}

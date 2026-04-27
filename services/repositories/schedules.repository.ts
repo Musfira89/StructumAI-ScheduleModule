@@ -1,0 +1,86 @@
+import { mutateData, nowIso, readData } from "@/hooks";
+import type { Schedule, ScheduleCreate, ScheduleUpdate } from "@/types";
+import { v4 as uuidv4 } from "uuid";
+
+export const schedulesRepository = {
+  async findByProject(tenantId: string, projectId: string): Promise<Schedule[]> {
+    const data = await readData();
+    return data.schedules
+      .filter(
+        (schedule) =>
+          schedule.tenant_id === tenantId &&
+          schedule.project_id === projectId &&
+          !schedule.archived_at
+      )
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  },
+
+  async findById(scheduleId: string): Promise<Schedule | null> {
+    const data = await readData();
+    return data.schedules.find((schedule) => schedule.id === scheduleId && !schedule.archived_at) ?? null;
+  },
+
+  async findByProjectAndId(
+    tenantId: string,
+    projectId: string,
+    scheduleId: string
+  ): Promise<Schedule | null> {
+    const data = await readData();
+    return (
+      data.schedules.find(
+        (schedule) =>
+          schedule.id === scheduleId &&
+          schedule.tenant_id === tenantId &&
+          schedule.project_id === projectId &&
+          !schedule.archived_at
+      ) ?? null
+    );
+  },
+
+  async create(tenantId: string, projectId: string, input: ScheduleCreate): Promise<Schedule> {
+    return mutateData(async (data) => {
+      const now = nowIso();
+      const schedule: Schedule = {
+        id: uuidv4(),
+        tenant_id: tenantId,
+        project_id: projectId,
+        name: input.name.trim() || "New Schedule",
+        project_start_date: input.project_start_date,
+        timezone: input.timezone ?? "UTC",
+        default_calendar_id: input.default_calendar_id ?? null,
+        critical_threshold: 0,
+        view_state: { hidden_builtin_views: [] },
+        archived_at: null,
+        created_at: now,
+        updated_at: now,
+      };
+      data.schedules.push(schedule);
+      return schedule;
+    });
+  },
+
+  async update(scheduleId: string, patch: ScheduleUpdate): Promise<Schedule | null> {
+    return mutateData(async (data) => {
+      const schedule = data.schedules.find((entry) => entry.id === scheduleId && !entry.archived_at);
+      if (!schedule) return null;
+      if (patch.name !== undefined) schedule.name = patch.name;
+      if (patch.project_start_date !== undefined) schedule.project_start_date = patch.project_start_date;
+      if (patch.timezone !== undefined) schedule.timezone = patch.timezone;
+      if (patch.default_calendar_id !== undefined) schedule.default_calendar_id = patch.default_calendar_id ?? null;
+      if (patch.critical_threshold !== undefined) schedule.critical_threshold = patch.critical_threshold;
+      if (patch.view_state !== undefined) schedule.view_state = patch.view_state ?? {};
+      schedule.updated_at = nowIso();
+      return schedule;
+    });
+  },
+
+  async archive(scheduleId: string): Promise<boolean> {
+    return mutateData(async (data) => {
+      const schedule = data.schedules.find((entry) => entry.id === scheduleId && !entry.archived_at);
+      if (!schedule) return false;
+      schedule.archived_at = nowIso();
+      schedule.updated_at = schedule.archived_at;
+      return true;
+    });
+  },
+};

@@ -1,0 +1,3307 @@
+"use client";
+
+// ═══════════════════════════════════════════════════════════════
+// SCHEDULING WORKSPACE — Split pane: Grid + Gantt
+//
+// Single source of truth for:
+//   - Flat row list (shared between grid and gantt)
+//   - Virtualizer (shared, gantt drives vertical scroll)
+//   - Scroll synchronization
+//   - Editing, keyboard nav, selection
+//   - Gantt interaction (drag, resize, connect, undo/redo)
+//
+// Architecture:
+//   Left pane (Grid): overflow-y hidden, synced from gantt
+//   Right pane (Gantt): overflow auto, drives vertical scroll
+//   Resizable divider between them
+//   Optional right panel: Dependency editor
+// ═══════════════════════════════════════════════════════════════
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  CalendarDays,
+  ChevronDown,
+  FileText,
+  Filter,
+  IndentDecrease,
+  IndentIncrease,
+  Link2,
+  MoreHorizontal,
+  Plus,
+  Redo2,
+  Search,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { toast } from "sonner";
+import type {
+  Task,
+  Dependency,
+  TimescaleLevel,
+  LinkType,
+  LagUnit,
+  Calendar,
+  TaskUpdate,
+  SavedView,
+  ViewFilter,
+  ScheduleBaselineTask,
+} from "@/types";
+import { useTaskStore } from "@/lib/stores/task-store";
+import { useDependencyStore } from "@/lib/stores/dependency-store";
+import { useScheduleStore } from "@/lib/stores/schedule-store";
+import { useUIStore, type UndoEntry } from "@/lib/stores/ui-store";
+import { useUpdateSchedule } from "@/hooks/useSchedule";
+import {
+  useUpdateTask,
+  useUpdatePredecessors,
+  useCreateTask,
+  useDeleteTask,
+  useDeleteTasks,
+} from "@/hooks/useTasks";
+import {
+  useCreateDependency,
+  useUpdateDependency,
+  useDeleteDependency,
+} from "@/hooks/useDependencyMutations";
+import { useCalendars } from "@/hooks/useCalendar";
+import { useBaseline, useSaveBaseline } from "@/hooks/useBaseline";
+import {
+  useCreateSavedView,
+  useDeleteSavedView,
+  useSavedViews,
+} from "@/hooks/useSavedViews";
+import { useGanttInteraction } from "@/hooks/useGanttInteraction";
+import { getConstructionFieldValue } from "@/lib/construction-fields";
+import { parseDuration, parseGridDate } from "@/lib/grid-helpers";
+import { BUILT_IN_VIEWS, getBuiltInView } from "@/lib/scheduling/view-presets";
+
+// Grid components
+import { GridHeader } from "./grid/GridHeader";
+import { GridRow } from "./grid/GridRow";
+import {
+  GRID_COLUMNS,
+  ROW_HEIGHT,
+  HEADER_HEIGHT,
+  type ColumnDef,
+  type ColumnField,
+} from "./grid/columns";
+
+// Gantt components
+import { GanttTimescaleHeader } from "./gantt/GanttTimescaleHeader";
+import { InteractiveGanttRow } from "./gantt/InteractiveGanttRow";
+import { DependencyOverlay } from "./gantt/DependencyOverlay";
+import { DependencyContextMenu } from "./gantt/DependencyContextMenu";
+import { BaselineBar } from "./gantt/BaselineBar";
+import { DependencyEditorPanel } from "./DependencyEditorPanel";
+import {
+  ZOOM_CONFIGS,
+  TIMESCALE_HEADER_HEIGHT,
+  computeDateRange,
+  dateToX,
+  generateNonWorkingColumns,
+} from "@/lib/gantt/timescale";
+
+const TaskDetailsPanel = dynamic(
+  () => import("./TaskDetailsPanel").then((mod) => mod.TaskDetailsPanel),
+  { ssr: false }
+);
+const CalendarManagerPanel = dynamic(
+  () =>
+    import("./CalenderManagerPanel").then((mod) => mod.CalendarManagerPanel),
+  { ssr: false }
+);
+const ImportExportControls = dynamic(
+  () =>
+    import("./Importexportcontrols").then((mod) => mod.ImportExportControls),
+  { ssr: false }
+);
+
+// ── Types ─────────────────────────────────────────────────────
+
+interface WorkspaceProps {
+  projectId: string;
+  scheduleId: string;
+  projectStartDate: string;
+  calendar?: Calendar;
+  hoursPerDay?: number;
+}
+
+interface FlatRow {
+  task: Task;
+  hasChildren: boolean;
+}
+
+type SortState = { field: ColumnField; direction: "asc" | "desc" } | null;
+type SidePanelTab = "details" | "progress" | "calendars" | "links" | null;
+
+interface FilterState {
+  area: string;
+  trade: string;
+  zone: string;
+  building: string;
+  level_floor: string;
+  responsible_company: string;
+  critical: boolean;
+  milestone: boolean;
+  longLead: boolean;
+  permitInspection: boolean;
+  dateFrom: string;
+  dateTo: string;
+  percentMin: string;
+  percentMax: string;
+  floatMin: string;
+  floatMax: string;
+}
+
+const EMPTY_FILTERS: FilterState = {
+  area: "",
+  trade: "",
+  zone: "",
+  building: "",
+  level_floor: "",
+  responsible_company: "",
+  critical: false,
+  milestone: false,
+  longLead: false,
+  permitInspection: false,
+  dateFrom: "",
+  dateTo: "",
+  percentMin: "",
+  percentMax: "",
+  floatMin: "",
+  floatMax: "",
+};
+
+function getSortValue(task: Task, field: ColumnField): number | string {
+  switch (field) {
+    case "critical":
+      return task.is_critical ? 1 : 0;
+    case "total_float":
+      return task.total_float_min ?? Number.POSITIVE_INFINITY;
+    case "free_float":
+      return task.free_float_min ?? Number.POSITIVE_INFINITY;
+    case "start_variance":
+      return 0;
+    case "finish_variance":
+      return 0;
+    case "duration":
+      return task.duration_minutes;
+    case "percent_complete":
+      return Number(task.percent_complete) || 0;
+    case "start":
+      return task.start_at ? new Date(task.start_at).getTime() : 0;
+    case "finish":
+      return task.finish_at ? new Date(task.finish_at).getTime() : 0;
+    case "deadline":
+      return task.deadline ? new Date(task.deadline).getTime() : 0;
+    case "actual_start":
+      return task.actual_start ? new Date(task.actual_start).getTime() : 0;
+    case "actual_finish":
+      return task.actual_finish ? new Date(task.actual_finish).getTime() : 0;
+    case "remaining_duration":
+      return task.remaining_minutes ?? task.duration_minutes;
+    case "status":
+      return Number(task.percent_complete) >= 100 || task.actual_finish
+        ? 2
+        : Number(task.percent_complete) > 0 || task.actual_start
+        ? 1
+        : 0;
+    case "display_id":
+      return task.display_id;
+    case "area":
+      return task.area ?? "";
+    case "trade":
+      return task.trade ?? "";
+    case "zone":
+      return task.zone ?? "";
+    case "building":
+      return task.building ?? "";
+    case "level_floor":
+      return task.level_floor ?? "";
+    case "work_package":
+      return task.work_package ?? "";
+    case "responsible_company":
+      return task.responsible_company ?? "";
+    case "is_long_lead":
+      return task.is_long_lead ? 1 : 0;
+    case "is_permit_inspection":
+      return task.is_permit_inspection ? 1 : 0;
+    default:
+      return task.sort_order;
+  }
+}
+
+function varianceInMinutes(
+  current: string | null | undefined,
+  baseline: string | null | undefined
+): number | null {
+  if (!current || !baseline) return null;
+  const currentTime = new Date(current).getTime();
+  const baselineTime = new Date(baseline).getTime();
+  if (Number.isNaN(currentTime) || Number.isNaN(baselineTime)) return null;
+  return Math.round((currentTime - baselineTime) / (1000 * 60));
+}
+
+function taskPassesFilters(
+  task: Task,
+  taskMap: Map<string, Task>,
+  searchQuery: string,
+  filters: FilterState,
+  viewFilters: ViewFilter[],
+  today = new Date()
+): boolean {
+  const search = searchQuery.trim().toLowerCase();
+  if (search && !task.name.toLowerCase().includes(search)) return false;
+
+  const eqText = (value: string | null | undefined, filterValue: string) =>
+    !filterValue || (value ?? "") === filterValue;
+
+  const area = getConstructionFieldValue(task, taskMap, "area");
+  const trade = getConstructionFieldValue(task, taskMap, "trade");
+  const zone = getConstructionFieldValue(task, taskMap, "zone");
+  const building = getConstructionFieldValue(task, taskMap, "building");
+  const levelFloor = getConstructionFieldValue(task, taskMap, "level_floor");
+  const responsibleCompany = getConstructionFieldValue(
+    task,
+    taskMap,
+    "responsible_company"
+  );
+
+  if (!eqText(area, filters.area)) return false;
+  if (!eqText(trade, filters.trade)) return false;
+  if (!eqText(zone, filters.zone)) return false;
+  if (!eqText(building, filters.building)) return false;
+  if (!eqText(levelFloor, filters.level_floor)) return false;
+  if (!eqText(responsibleCompany, filters.responsible_company)) return false;
+  if (filters.critical && !task.is_critical) return false;
+  if (filters.milestone && !task.is_milestone) return false;
+  if (filters.longLead && !task.is_long_lead) return false;
+  if (filters.permitInspection && !task.is_permit_inspection) return false;
+
+  const pct = Number(task.percent_complete) || 0;
+  if (filters.percentMin && pct < Number(filters.percentMin)) return false;
+  if (filters.percentMax && pct > Number(filters.percentMax)) return false;
+
+  const floatDays = (task.total_float_min ?? 0) / (8 * 60);
+  if (filters.floatMin && floatDays < Number(filters.floatMin)) return false;
+  if (filters.floatMax && floatDays > Number(filters.floatMax)) return false;
+
+  if (filters.dateFrom || filters.dateTo) {
+    if (!taskIntersectsDateRange(task, filters.dateFrom, filters.dateTo))
+      return false;
+  }
+
+  for (const filter of viewFilters) {
+    if (
+      filter.field === "critical" &&
+      filter.value === true &&
+      !task.is_critical
+    )
+      return false;
+    if (
+      filter.field === "milestone" &&
+      filter.value === true &&
+      !task.is_milestone
+    )
+      return false;
+    if (
+      filter.field === "is_long_lead" &&
+      filter.value === true &&
+      !task.is_long_lead
+    )
+      return false;
+    if (
+      filter.field === "is_permit_inspection" &&
+      filter.value === true &&
+      !task.is_permit_inspection
+    )
+      return false;
+    if (
+      [
+        "area",
+        "trade",
+        "zone",
+        "building",
+        "level_floor",
+        "responsible_company",
+      ].includes(filter.field) &&
+      filter.operator === "eq" &&
+      String(
+        filter.field === "area"
+          ? area
+          : filter.field === "trade"
+          ? trade
+          : filter.field === "zone"
+          ? zone
+          : filter.field === "building"
+          ? building
+          : filter.field === "level_floor"
+          ? levelFloor
+          : responsibleCompany
+      ) !== String(filter.value ?? "")
+    ) {
+      return false;
+    }
+    if (
+      filter.field === "percent_complete" &&
+      filter.operator === "gte" &&
+      pct < Number(filter.value)
+    )
+      return false;
+    if (
+      filter.field === "percent_complete" &&
+      filter.operator === "lte" &&
+      pct > Number(filter.value)
+    )
+      return false;
+    if (
+      filter.field === "total_float" &&
+      filter.operator === "gte" &&
+      floatDays < Number(filter.value)
+    )
+      return false;
+    if (
+      filter.field === "total_float" &&
+      filter.operator === "lte" &&
+      floatDays > Number(filter.value)
+    )
+      return false;
+    if (filter.field === "date_range" && filter.value === "next_14_days") {
+      const end = new Date(today);
+      end.setDate(end.getDate() + 14);
+      if (!taskIntersectsDateRange(task, toInputDate(today), toInputDate(end)))
+        return false;
+    }
+    if (
+      filter.field === "date_range" &&
+      typeof filter.value === "object" &&
+      filter.value !== null
+    ) {
+      const range = filter.value as { from?: string; to?: string };
+      if (!taskIntersectsDateRange(task, range.from ?? "", range.to ?? ""))
+        return false;
+    }
+  }
+
+  return true;
+}
+
+function taskIntersectsDateRange(
+  task: Task,
+  from: string,
+  to: string
+): boolean {
+  const start = task.start_at ? new Date(task.start_at) : null;
+  const finish = task.finish_at ? new Date(task.finish_at) : start;
+  if (!start && !finish) return false;
+  const fromDate = from ? new Date(`${from}T00:00:00`) : null;
+  const toDate = to ? new Date(`${to}T23:59:59`) : null;
+  const taskStart = start ?? finish!;
+  const taskFinish = finish ?? start!;
+  if (fromDate && taskFinish < fromDate) return false;
+  if (toDate && taskStart > toDate) return false;
+  return true;
+}
+
+function toInputDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function uniqueOptions(
+  tasks: Task[],
+  taskMap: Map<string, Task>,
+  field:
+    | "area"
+    | "trade"
+    | "zone"
+    | "building"
+    | "level_floor"
+    | "responsible_company"
+): string[] {
+  return Array.from(
+    new Set(
+      tasks
+        .map((task) => getConstructionFieldValue(task, taskMap, field))
+        .filter(
+          (value): value is string =>
+            typeof value === "string" && value.trim().length > 0
+        )
+    )
+  ).sort((a, b) => a.localeCompare(b));
+}
+
+function parseBooleanEdit(rawValue: string): boolean {
+  return ["yes", "true", "1"].includes(rawValue.trim().toLowerCase());
+}
+
+function manualFiltersToViewFilters(filters: FilterState): ViewFilter[] {
+  const result: ViewFilter[] = [];
+  const addEq = (field: string, value: string | boolean) => {
+    if (value !== "" && value !== false) {
+      result.push({ field, operator: "eq", value });
+    }
+  };
+
+  addEq("area", filters.area);
+  addEq("trade", filters.trade);
+  addEq("zone", filters.zone);
+  addEq("building", filters.building);
+  addEq("level_floor", filters.level_floor);
+  addEq("responsible_company", filters.responsible_company);
+  addEq("critical", filters.critical);
+  addEq("milestone", filters.milestone);
+  addEq("is_long_lead", filters.longLead);
+  addEq("is_permit_inspection", filters.permitInspection);
+
+  if (filters.dateFrom || filters.dateTo) {
+    result.push({
+      field: "date_range",
+      operator: "eq",
+      value: { from: filters.dateFrom, to: filters.dateTo },
+    });
+  }
+  if (filters.percentMin)
+    result.push({
+      field: "percent_complete",
+      operator: "gte",
+      value: Number(filters.percentMin),
+    });
+  if (filters.percentMax)
+    result.push({
+      field: "percent_complete",
+      operator: "lte",
+      value: Number(filters.percentMax),
+    });
+  if (filters.floatMin)
+    result.push({
+      field: "total_float",
+      operator: "gte",
+      value: Number(filters.floatMin),
+    });
+  if (filters.floatMax)
+    result.push({
+      field: "total_float",
+      operator: "lte",
+      value: Number(filters.floatMax),
+    });
+  return result;
+}
+
+// ═══════════════════════════════════════════════════════════════
+
+export function SchedulingWorkspace({
+  projectId,
+  scheduleId,
+  projectStartDate,
+  calendar,
+  hoursPerDay = 8,
+}: WorkspaceProps) {
+  const tasks = useTaskStore((s) => s.tasks) ?? [];
+  const taskMap = useTaskStore((s) => s.taskMap) ?? new Map();
+  const schedule = useScheduleStore((s) => s.schedule);
+  const dependencies = useDependencyStore((s) => s.dependencies) ?? [];
+  const predecessorMap =
+    useDependencyStore((s) => s.predecessorMap) ?? new Map();
+  const successorMap = useDependencyStore((s) => s.successorMap) ?? new Map();
+  const selectedTaskUid = useUIStore((s) => s.selectedTaskUid);
+  const selectedTaskUids = useUIStore((s) => s.selectedTaskUids) ?? [];
+  const selectTask = useUIStore((s) => s.selectTask);
+  const toggleTaskSelection = useUIStore((s) => s.toggleTaskSelection);
+  const clearSelectedTasks = useUIStore((s) => s.clearSelectedTasks);
+  const collapsedTasks = useUIStore((s) => s.collapsedTasks) ?? new Set();
+  const toggleExpand = useUIStore((s) => s.toggleExpand);
+  const timescale = useUIStore((s) => s.timescale);
+  const setTimescale = useUIStore((s) => s.setTimescale);
+  const showCriticalPath = useUIStore((s) => s.showCriticalPath);
+  const toggleCriticalPath = useUIStore((s) => s.toggleCriticalPath);
+  const showCriticalOnly = useUIStore((s) => s.showCriticalOnly);
+  const toggleCriticalOnly = useUIStore((s) => s.toggleCriticalOnly);
+  const pushUndo = useUIStore((s) => s.pushUndo);
+  const undo = useUIStore((s) => s.undo);
+  const redo = useUIStore((s) => s.redo);
+  const undoCount = useUIStore((s) => s.undoStack?.length ?? 0);
+  const redoCount = useUIStore((s) => s.redoStack?.length ?? 0);
+  const saveStatus = useUIStore((s) => s.saveStatus);
+  const setSaveStatus = useUIStore((s) => s.setSaveStatus);
+
+  const updateTaskMutation = useUpdateTask(projectId, scheduleId);
+  const updatePredsMutation = useUpdatePredecessors(projectId, scheduleId);
+  const createTaskMutation = useCreateTask(projectId, scheduleId);
+  const deleteTaskMutation = useDeleteTask(projectId, scheduleId);
+  const deleteTasksMutation = useDeleteTasks(projectId, scheduleId);
+  const createDepMutation = useCreateDependency(projectId, scheduleId);
+  const updateDepMutation = useUpdateDependency(projectId, scheduleId);
+  const deleteDepMutation = useDeleteDependency(projectId, scheduleId);
+  const updateScheduleMutation = useUpdateSchedule(projectId, scheduleId);
+  const calendarsQuery = useCalendars(projectId);
+  const baselineQuery = useBaseline(projectId, scheduleId);
+  const saveBaselineMutation = useSaveBaseline(projectId, scheduleId);
+  const savedViewsQuery = useSavedViews(projectId, scheduleId);
+  const createSavedViewMutation = useCreateSavedView(projectId, scheduleId);
+  const deleteSavedViewMutation = useDeleteSavedView(projectId, scheduleId);
+  const [sortState, setSortState] = useState<SortState>(null);
+  const [activeViewId, setActiveViewId] = useState("builtin:primary");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [customViewName, setCustomViewName] = useState("");
+  const [showBaseline, setShowBaseline] = useState(false);
+  const [activeSidePanel, setActiveSidePanel] = useState<SidePanelTab>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [flagsMenuOpen, setFlagsMenuOpen] = useState(false);
+  const [rowMenu, setRowMenu] = useState<{
+    task: Task;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<
+    | {
+        kind: "tasks";
+        taskUids: string[];
+        title: string;
+        description: string;
+      }
+    | {
+        kind: "view";
+        title: string;
+        description: string;
+        savedViewId?: string;
+        builtInViewId?: string;
+      }
+    | null
+  >(null);
+  const thresholdDays = Math.round(
+    (schedule?.critical_threshold ?? 0) / (hoursPerDay * 60)
+  );
+  const [thresholdInput, setThresholdInput] = useState(String(thresholdDays));
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const flagsMenuRef = useRef<HTMLDivElement | null>(null);
+  const calendars = useMemo(() => {
+    const loaded = calendarsQuery.data ?? [];
+    if (loaded.length > 0) return loaded;
+    return calendar ? [calendar] : [];
+  }, [calendar, calendarsQuery.data]);
+  const savedViews = savedViewsQuery.data ?? [];
+  const hiddenBuiltInViewIds = useMemo(() => {
+    const raw = schedule?.view_state?.hidden_builtin_views;
+    return Array.isArray(raw)
+      ? raw.filter((value): value is string => typeof value === "string")
+      : [];
+  }, [schedule?.view_state]);
+  const visibleBuiltInViews = useMemo(
+    () =>
+      BUILT_IN_VIEWS.filter(
+        (view) =>
+          view.id === "primary" || !hiddenBuiltInViewIds.includes(view.id)
+      ),
+    [hiddenBuiltInViewIds]
+  );
+  const baselineSnapshot = baselineQuery.data ?? null;
+  const baselineTaskMap = useMemo(() => {
+    const map = new Map<string, ScheduleBaselineTask>();
+    for (const baselineTask of baselineSnapshot?.tasks ?? []) {
+      map.set(baselineTask.task_uid, baselineTask);
+    }
+    return map;
+  }, [baselineSnapshot]);
+  const activeSavedView = activeViewId.startsWith("saved:")
+    ? savedViews.find((view) => `saved:${view.id}` === activeViewId)
+    : undefined;
+  const activeBuiltInView = activeViewId.startsWith("builtin:")
+    ? visibleBuiltInViews.find(
+        (view) => view.id === activeViewId.replace("builtin:", "")
+      ) ?? getBuiltInView(activeViewId.replace("builtin:", ""))
+    : undefined;
+  const activeView =
+    activeSavedView ?? activeBuiltInView ?? getBuiltInView("primary");
+  const activeViewFilters = activeView?.filters ?? [];
+  const activeGroupBy = activeView?.group_by;
+  const isSaving =
+    updateTaskMutation.isPending ||
+    updatePredsMutation.isPending ||
+    createTaskMutation.isPending ||
+    deleteTaskMutation.isPending ||
+    createDepMutation.isPending ||
+    updateDepMutation.isPending ||
+    deleteDepMutation.isPending ||
+    updateScheduleMutation.isPending ||
+    saveBaselineMutation.isPending ||
+    createSavedViewMutation.isPending ||
+    deleteTasksMutation.isPending ||
+    deleteSavedViewMutation.isPending;
+
+  useEffect(() => {
+    setSaveStatus(isSaving ? "saving" : "saved");
+  }, [isSaving, setSaveStatus]);
+
+  const visibleColumns = useMemo<ColumnDef[]>(() => {
+    const visibleFields = new Set(
+      (activeView?.columns ?? [])
+        .filter((column) => column.visible !== false)
+        .map((column) => column.field)
+    );
+    if (visibleFields.size === 0) return GRID_COLUMNS;
+    return GRID_COLUMNS.filter((column) => visibleFields.has(column.field));
+  }, [activeView]);
+
+  useEffect(() => {
+    setThresholdInput(String(thresholdDays));
+  }, [thresholdDays]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!moreMenuRef.current?.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    return () => window.removeEventListener("mousedown", handlePointerDown);
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!flagsMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!flagsMenuRef.current?.contains(event.target as Node)) {
+        setFlagsMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    return () => window.removeEventListener("mousedown", handlePointerDown);
+  }, [flagsMenuOpen]);
+
+  useEffect(() => {
+    if (activeView?.timescale && activeView.timescale !== timescale) {
+      setTimescale(activeView.timescale);
+    }
+    if (activeView?.sort_by?.field) {
+      setSortState({
+        field: activeView.sort_by.field as ColumnField,
+        direction: activeView.sort_by.direction,
+      });
+    } else {
+      setSortState(null);
+    }
+  }, [activeViewId]);
+
+  useEffect(() => {
+    if (
+      activeViewId.startsWith("builtin:") &&
+      !visibleBuiltInViews.some((view) => `builtin:${view.id}` === activeViewId)
+    ) {
+      setActiveViewId("builtin:primary");
+    }
+  }, [activeViewId, visibleBuiltInViews]);
+
+  const commitCriticalThreshold = useCallback(() => {
+    const nextDays = Math.max(0, Math.round(Number(thresholdInput) || 0));
+    const nextMinutes = nextDays * hoursPerDay * 60;
+    if (nextMinutes === (schedule?.critical_threshold ?? 0)) {
+      setThresholdInput(String(nextDays));
+      return;
+    }
+    updateScheduleMutation.mutate({ critical_threshold: nextMinutes });
+  }, [
+    thresholdInput,
+    hoursPerDay,
+    schedule?.critical_threshold,
+    updateScheduleMutation,
+  ]);
+
+  const handleSort = useCallback((field: ColumnField) => {
+    setSortState((current) => {
+      if (current?.field !== field) return { field, direction: "desc" };
+      if (current.direction === "desc") return { field, direction: "asc" };
+      return null;
+    });
+  }, []);
+
+  // ── Dependency context menu ────────────────────────────────
+  const [ctxMenu, setCtxMenu] = useState<{
+    dep: Dependency;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  // ── Split pane ─────────────────────────────────────────────
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [splitPx, setSplitPx] = useState<number | null>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState(1440);
+  const [panelWidth, setPanelWidth] = useState(460);
+  // isMounted gates every SSR-sensitive layout value so the first client render
+  // matches the server HTML exactly (avoiding hydration mismatches).
+  const [isMounted, setIsMounted] = useState(false);
+  const isDraggingSplit = useRef(false);
+  const isDraggingPanel = useRef(false);
+  const safeWidth = isMounted ? workspaceWidth : 1440;
+  const safePanelWidth = isMounted ? panelWidth : 460;
+  const inlineSidePanel = activeSidePanel !== null && safeWidth >= 1280;
+  const overlaySidePanel = activeSidePanel !== null && !inlineSidePanel;
+  const gridMinWidth = safeWidth < 900 ? 320 : 380;
+  const ganttMinWidth = 320;
+  // Calendar panel needs more room: 680px min to fit its two-column layout.
+  const panelMinWidth = activeSidePanel === "calendars" ? 680 : 380;
+  const effectivePanelWidth = Math.max(
+    panelMinWidth,
+    Math.min(
+      safePanelWidth,
+      Math.max(
+        panelMinWidth,
+        Math.floor(safeWidth * (activeSidePanel === "calendars" ? 0.52 : 0.42))
+      )
+    )
+  );
+  const clampGridSplit = useCallback(
+    (nextSplit: number, nextWorkspaceWidth = workspaceWidth) => {
+      const panelSpace = inlineSidePanel ? effectivePanelWidth + 4 : 0;
+      const maxSplit = Math.max(
+        gridMinWidth,
+        nextWorkspaceWidth - 42 - 4 - panelSpace - ganttMinWidth
+      );
+      return Math.max(gridMinWidth, Math.min(maxSplit, nextSplit));
+    },
+    [
+      effectivePanelWidth,
+      ganttMinWidth,
+      gridMinWidth,
+      inlineSidePanel,
+      workspaceWidth,
+    ]
+  );
+
+  // Default split: balanced grid/Gantt view so task names do not feel clipped.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const updateLayout = (width: number, initial = false) => {
+      setWorkspaceWidth(width);
+      setSplitPx((current) =>
+        clampGridSplit(
+          // Bias the default split toward the Gantt — users can drag the
+          // grid wider when they need more columns, but the chart should be
+          // the visual centerpiece on first load.
+          current ?? Math.round(width * (width < 1100 ? 0.5 : 0.38)),
+          width
+        )
+      );
+      const calMultiplier = activeSidePanel === "calendars" ? 0.52 : 0.42;
+      setPanelWidth((current) =>
+        Math.max(
+          panelMinWidth,
+          Math.min(
+            current,
+            Math.max(panelMinWidth, Math.floor(width * calMultiplier))
+          )
+        )
+      );
+      // Mark mounted after the first real measurement so SSR-safe fallbacks stop
+      // being used and derived layout values reflect the actual viewport.
+      if (initial) setIsMounted(true);
+    };
+
+    updateLayout(container.offsetWidth, true);
+
+    const observer = new ResizeObserver((entries) => {
+      const width = Math.round(
+        entries[0]?.contentRect.width ?? container.offsetWidth
+      );
+      updateLayout(width);
+    });
+    observer.observe(container);
+
+    return () => observer.disconnect();
+  }, [clampGridSplit, panelMinWidth]);
+
+  useEffect(() => {
+    if (panelWidth < panelMinWidth) {
+      setPanelWidth(panelMinWidth);
+    }
+  }, [panelMinWidth, panelWidth]);
+
+  const handleSplitDragStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      isDraggingSplit.current = true;
+      const startX = e.clientX;
+      const startSplit = splitPx ?? Math.round(workspaceWidth * 0.46);
+
+      const onMove = (ev: MouseEvent) => {
+        const delta = ev.clientX - startX;
+        setSplitPx(clampGridSplit(startSplit + delta));
+      };
+
+      const onUp = () => {
+        isDraggingSplit.current = false;
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+    },
+    [clampGridSplit, splitPx, workspaceWidth]
+  );
+
+  const handleSplitDoubleClick = useCallback(() => {
+    // Reset to the same gantt-favoured default the workspace uses on load.
+    setSplitPx(
+      clampGridSplit(
+        Math.round(workspaceWidth * (workspaceWidth < 1100 ? 0.5 : 0.38))
+      )
+    );
+  }, [clampGridSplit, workspaceWidth]);
+
+  const handlePanelDragStart = useCallback(
+    (e: React.MouseEvent) => {
+      if (!inlineSidePanel) return;
+      e.preventDefault();
+      isDraggingPanel.current = true;
+      const startX = e.clientX;
+      const startWidth = effectivePanelWidth;
+      const maxPanelWidth = Math.max(
+        panelMinWidth,
+        Math.min(620, Math.floor(workspaceWidth * 0.46))
+      );
+
+      const onMove = (ev: MouseEvent) => {
+        const delta = startX - ev.clientX;
+        const nextWidth = Math.max(
+          panelMinWidth,
+          Math.min(maxPanelWidth, startWidth + delta)
+        );
+        setPanelWidth(nextWidth);
+      };
+
+      const onUp = () => {
+        isDraggingPanel.current = false;
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+    },
+    [effectivePanelWidth, inlineSidePanel, panelMinWidth, workspaceWidth]
+  );
+
+  // ── Flat rows ──────────────────────────────────────────────
+  const flatRows: FlatRow[] = useMemo(() => {
+    if (!tasks || !taskMap) return [];
+    const sorted = [...tasks]
+      .filter((t) => !t.archived_at)
+      .sort((a, b) => a.sort_order - b.sort_order);
+
+    const childrenMap = new Map<string, Task[]>();
+    for (const t of sorted) {
+      if (t.parent_id) {
+        const list = childrenMap.get(t.parent_id) ?? [];
+        list.push(t);
+        childrenMap.set(t.parent_id, list);
+      }
+    }
+
+    const hasCriticalDescendant = (taskUid: string): boolean => {
+      const children = childrenMap.get(taskUid) ?? [];
+      for (const child of children) {
+        if (child.is_critical || hasCriticalDescendant(child.task_uid)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const passesFiltersOrHasMatchingDescendant = (task: Task): boolean => {
+      if (
+        taskPassesFilters(
+          task,
+          taskMap,
+          searchQuery,
+          filters,
+          activeViewFilters
+        )
+      ) {
+        return true;
+      }
+      const children = childrenMap.get(task.task_uid) ?? [];
+      return children.some((child) =>
+        passesFiltersOrHasMatchingDescendant(child)
+      );
+    };
+
+    const isVisible = (task: Task): boolean => {
+      if (!task.parent_id) return true;
+      let current: Task | undefined = taskMap.get(task.parent_id);
+      while (current) {
+        if (collapsedTasks.has(current.task_uid)) return false;
+        current = current.parent_id
+          ? taskMap.get(current.parent_id)
+          : undefined;
+      }
+      return true;
+    };
+
+    const result: FlatRow[] = [];
+    for (const task of sorted) {
+      if (!isVisible(task)) continue;
+      if (
+        showCriticalOnly &&
+        !task.is_critical &&
+        !hasCriticalDescendant(task.task_uid)
+      ) {
+        continue;
+      }
+      if (!passesFiltersOrHasMatchingDescendant(task)) {
+        continue;
+      }
+      result.push({
+        task,
+        hasChildren: (childrenMap.get(task.task_uid)?.length ?? 0) > 0,
+      });
+    }
+
+    const groupSorted = activeGroupBy
+      ? [...result].sort((a, b) => {
+          const av = String((a.task as any)[activeGroupBy] ?? "");
+          const bv = String((b.task as any)[activeGroupBy] ?? "");
+          return av.localeCompare(bv) || a.task.sort_order - b.task.sort_order;
+        })
+      : result;
+
+    if (!sortState) return groupSorted;
+
+    return [...groupSorted].sort((a, b) => {
+      const direction = sortState.direction === "asc" ? 1 : -1;
+      const valueA =
+        sortState.field === "start_variance"
+          ? varianceInMinutes(
+              a.task.start_at,
+              baselineTaskMap.get(a.task.task_uid)?.baseline_start
+            ) ?? 0
+          : sortState.field === "finish_variance"
+          ? varianceInMinutes(
+              a.task.finish_at,
+              baselineTaskMap.get(a.task.task_uid)?.baseline_finish
+            ) ?? 0
+          : getSortValue(a.task, sortState.field);
+      const valueB =
+        sortState.field === "start_variance"
+          ? varianceInMinutes(
+              b.task.start_at,
+              baselineTaskMap.get(b.task.task_uid)?.baseline_start
+            ) ?? 0
+          : sortState.field === "finish_variance"
+          ? varianceInMinutes(
+              b.task.finish_at,
+              baselineTaskMap.get(b.task.task_uid)?.baseline_finish
+            ) ?? 0
+          : getSortValue(b.task, sortState.field);
+
+      if (valueA < valueB) return -1 * direction;
+      if (valueA > valueB) return 1 * direction;
+      return a.task.sort_order - b.task.sort_order;
+    });
+  }, [
+    tasks,
+    taskMap,
+    collapsedTasks,
+    showCriticalOnly,
+    sortState,
+    searchQuery,
+    filters,
+    activeViewFilters,
+    activeGroupBy,
+    baselineTaskMap,
+  ]);
+
+  // Row index map for dependency overlay
+  const rowIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    flatRows.forEach((r, i) => map.set(r.task.task_uid, i));
+    return map;
+  }, [flatRows]);
+
+  // ── Scroll refs ────────────────────────────────────────────
+  const gridHeaderRef = useRef<HTMLDivElement>(null);
+  const gridBodyRef = useRef<HTMLDivElement>(null);
+  const ganttBodyRef = useRef<HTMLDivElement>(null);
+  const isSyncing = useRef(false);
+
+  // Virtualizer: gantt scroll container drives vertical scroll
+  const virtualizer = useVirtualizer({
+    count: flatRows.length,
+    getScrollElement: () => ganttBodyRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 15,
+  });
+
+  // Scroll sync: gantt drives, grid follows
+  const handleGanttScroll = useCallback(() => {
+    if (isSyncing.current) return;
+    const gantt = ganttBodyRef.current;
+    const grid = gridBodyRef.current;
+    if (gantt && grid) {
+      isSyncing.current = true;
+      grid.scrollTop = gantt.scrollTop;
+      requestAnimationFrame(() => {
+        isSyncing.current = false;
+      });
+    }
+  }, []);
+
+  // ── Gantt horizontal scroll state (for timescale header) ──
+  const [ganttScrollLeft, setGanttScrollLeft] = useState(0);
+  const [ganttViewportWidth, setGanttViewportWidth] = useState(800);
+
+  useEffect(() => {
+    const gantt = ganttBodyRef.current;
+    if (!gantt) return;
+
+    const syncViewport = () => {
+      setGanttScrollLeft(gantt.scrollLeft);
+      setGanttViewportWidth(gantt.clientWidth);
+    };
+
+    syncViewport();
+    const observer = new ResizeObserver(syncViewport);
+    observer.observe(gantt);
+
+    return () => observer.disconnect();
+  }, [splitPx, effectivePanelWidth, activeSidePanel]);
+
+  const handleGanttScrollAll = useCallback(() => {
+    handleGanttScroll();
+    const gantt = ganttBodyRef.current;
+    if (gantt) {
+      setGanttScrollLeft(gantt.scrollLeft);
+      setGanttViewportWidth(gantt.clientWidth);
+    }
+  }, [handleGanttScroll]);
+
+  // ── Column widths ──────────────────────────────────────────
+  const [columnWidths, setColumnWidths] = useState<Record<ColumnField, number>>(
+    () => {
+      const map = {} as Record<ColumnField, number>;
+      for (const c of GRID_COLUMNS) map[c.field] = c.width;
+      return map;
+    }
+  );
+
+  const resizeColumn = useCallback((field: ColumnField, width: number) => {
+    setColumnWidths((prev) => ({ ...prev, [field]: width }));
+  }, []);
+
+  const totalGridWidth = useMemo(
+    () =>
+      visibleColumns.reduce(
+        (sum, c) => sum + (columnWidths[c.field] ?? c.width),
+        0
+      ),
+    [columnWidths, visibleColumns]
+  );
+
+  // ── Editing state ──────────────────────────────────────────
+  const [editing, setEditing] = useState<{
+    taskUid: string;
+    field: ColumnField;
+  } | null>(null);
+
+  const commitEdit = useCallback(
+    (taskUid: string, field: ColumnField, rawValue: string) => {
+      setEditing(null);
+
+      // Snapshot for undo
+      const task = taskMap.get(taskUid);
+
+      switch (field) {
+        case "name":
+          if (task) {
+            pushUndo({
+              type: "edit",
+              description: `Rename "${task.name}" → "${rawValue.trim()}"`,
+              before: { taskUid, field, value: task.name },
+              after: { taskUid, field, value: rawValue.trim() },
+            });
+          }
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { name: rawValue.trim() },
+          });
+          break;
+        case "duration": {
+          const { minutes, error } = parseDuration(rawValue, hoursPerDay);
+          if (error || minutes === null) return;
+          if (task) {
+            pushUndo({
+              type: "edit",
+              description: `Duration change`,
+              before: { taskUid, field, value: task.duration_minutes },
+              after: { taskUid, field, value: minutes },
+            });
+          }
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { duration_minutes: minutes },
+          });
+          break;
+        }
+        case "start": {
+          const { date, error } = parseGridDate(rawValue);
+          if (error) return;
+          if (task) {
+            pushUndo({
+              type: "edit",
+              description: `Start date change`,
+              before: { taskUid, field, value: task.start_at },
+              after: { taskUid, field, value: date?.toISOString() ?? null },
+            });
+          }
+          if (date) {
+            toast.warning("Start constraint applied", {
+              description:
+                "Direct start edits use SNET and can override dependency logic.",
+            });
+          }
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: {
+              start_at: date ? date.toISOString() : null,
+              constraint_type: date ? "SNET" : "ASAP",
+              constraint_date: date ? date.toISOString() : null,
+            },
+          });
+          break;
+        }
+        case "finish": {
+          const { date, error } = parseGridDate(rawValue);
+          if (error) return;
+          if (date) {
+            toast.warning("Finish constraint applied", {
+              description:
+                "Direct finish edits use FNET and can override dependency logic.",
+            });
+          }
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: {
+              finish_at: date ? date.toISOString() : null,
+              constraint_type: date ? "FNET" : "ASAP",
+              constraint_date: date ? date.toISOString() : null,
+            },
+          });
+          break;
+        }
+        case "deadline": {
+          const { date, error } = parseGridDate(rawValue);
+          if (error) return;
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { deadline: date ? date.toISOString() : null },
+          });
+          break;
+        }
+        case "actual_start": {
+          const { date, error } = parseGridDate(rawValue);
+          if (error) return;
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { actual_start: date ? date.toISOString() : null },
+          });
+          break;
+        }
+        case "actual_finish": {
+          const { date, error } = parseGridDate(rawValue);
+          if (error) return;
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { actual_finish: date ? date.toISOString() : null },
+          });
+          break;
+        }
+        case "remaining_duration": {
+          const { minutes, error } = parseDuration(rawValue, hoursPerDay);
+          if (error || minutes === null) return;
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { remaining_minutes: minutes },
+          });
+          break;
+        }
+        case "predecessors":
+          updatePredsMutation.mutate({ taskUid, predecessors: rawValue });
+          break;
+        case "percent_complete": {
+          const n = Number(rawValue.replace("%", ""));
+          if (isNaN(n)) return;
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { percent_complete: Math.max(0, Math.min(100, n)) },
+          });
+          break;
+        }
+        case "area":
+        case "trade":
+        case "zone":
+        case "building":
+        case "level_floor":
+        case "work_package":
+        case "responsible_company":
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { [field]: rawValue.trim() || null } as TaskUpdate,
+          });
+          break;
+        case "is_long_lead":
+        case "is_permit_inspection":
+          updateTaskMutation.mutate({
+            taskUid,
+            patch: { [field]: parseBooleanEdit(rawValue) } as TaskUpdate,
+          });
+          break;
+        case "successors":
+        case "relationship_summary":
+        case "critical":
+        case "total_float":
+        case "free_float":
+        case "start_variance":
+        case "finish_variance":
+          break;
+      }
+    },
+    [updateTaskMutation, updatePredsMutation, hoursPerDay, taskMap, pushUndo]
+  );
+
+  // ── Gantt date range ───────────────────────────────────────
+  const zoomConfig = ZOOM_CONFIGS[timescale];
+  const pxPerDay = zoomConfig.pxPerDay;
+
+  const dateRangeTasks = useMemo(
+    () => [
+      ...tasks,
+      ...(baselineSnapshot?.tasks ?? []).map((baselineTask) => ({
+        start_at: baselineTask.baseline_start,
+        finish_at: baselineTask.baseline_finish,
+      })),
+    ],
+    [tasks, baselineSnapshot]
+  );
+
+  const dateRange = useMemo(
+    () =>
+      computeDateRange(new Date(projectStartDate), dateRangeTasks, pxPerDay),
+    [projectStartDate, dateRangeTasks, pxPerDay]
+  );
+
+  const nonWorkingColumns = useMemo(
+    () => generateNonWorkingColumns(dateRange, pxPerDay, calendar),
+    [dateRange, pxPerDay, calendar]
+  );
+
+  // Today line position
+  const todayX = useMemo(
+    () => dateToX(new Date(), dateRange.refStart, pxPerDay),
+    [dateRange, pxPerDay]
+  );
+
+  const scrollGanttToX = useCallback((x: number) => {
+    const gantt = ganttBodyRef.current;
+    if (!gantt) return;
+    const target = Math.max(0, x - gantt.clientWidth * 0.25);
+    gantt.scrollTo({ left: target, behavior: "smooth" });
+  }, []);
+
+  const scrollToToday = useCallback(() => {
+    scrollGanttToX(todayX);
+  }, [scrollGanttToX, todayX]);
+
+  const selectAndRevealTask = useCallback(
+    (taskUid: string, revealHorizontal = false) => {
+      selectTask(taskUid);
+      if (!revealHorizontal) return;
+      const task = taskMap.get(taskUid);
+      const anchorDate = task?.start_at ?? task?.finish_at;
+      if (anchorDate) {
+        scrollGanttToX(
+          dateToX(new Date(anchorDate), dateRange.refStart, pxPerDay)
+        );
+      }
+    },
+    [selectTask, taskMap, dateRange, pxPerDay, scrollGanttToX]
+  );
+
+  // ── Gantt interaction (drag, resize, connect) ──────────────
+  const handleCommitMove = useCallback(
+    (taskUid: string, newStartIso: string) => {
+      const task = taskMap.get(taskUid);
+      if (task) {
+        pushUndo({
+          type: "drag",
+          description: `Move task "${task.name}"`,
+          before: { taskUid, start_at: task.start_at },
+          after: { taskUid, start_at: newStartIso },
+        });
+      }
+      updateTaskMutation.mutate({
+        taskUid,
+        patch: {
+          start_at: newStartIso,
+          constraint_type: "SNET",
+          constraint_date: newStartIso,
+        },
+      });
+    },
+    [taskMap, updateTaskMutation, pushUndo]
+  );
+
+  const handleCommitResize = useCallback(
+    (
+      taskUid: string,
+      patch: { start_at?: string; duration_minutes?: number }
+    ) => {
+      const task = taskMap.get(taskUid);
+      if (task) {
+        pushUndo({
+          type: "resize",
+          description: `Resize task "${task.name}"`,
+          before: {
+            taskUid,
+            start_at: task.start_at,
+            duration_minutes: task.duration_minutes,
+          },
+          after: { taskUid, ...patch },
+        });
+      }
+      const fullPatch: Record<string, unknown> = { ...patch };
+      if (patch.start_at) {
+        fullPatch.constraint_type = "SNET";
+        fullPatch.constraint_date = patch.start_at;
+      }
+      updateTaskMutation.mutate({ taskUid, patch: fullPatch as any });
+    },
+    [taskMap, updateTaskMutation, pushUndo]
+  );
+
+  const handleCommitLink = useCallback(
+    (predUid: string, succUid: string, linkType: LinkType) => {
+      pushUndo({
+        type: "link-create",
+        description: `Create ${linkType} link`,
+        before: null,
+        after: { predUid, succUid, linkType },
+      });
+      createDepMutation.mutate({
+        predecessor_task_uid: predUid,
+        successor_task_uid: succUid,
+        link_type: linkType,
+      });
+    },
+    [createDepMutation, pushUndo]
+  );
+
+  const {
+    dragState,
+    connectorDrag,
+    isConnectorDragging,
+    handleDragStart,
+    handleConnectorDragStart,
+    handleConnectorDrop,
+  } = useGanttInteraction({
+    taskMap,
+    dateRange,
+    pxPerDay,
+    hoursPerDay,
+    onCommitMove: handleCommitMove,
+    onCommitResize: handleCommitResize,
+    onCommitLink: handleCommitLink,
+  });
+
+  // ── Dependency context menu handlers ───────────────────────
+  const handleDepContextMenu = useCallback(
+    (dep: Dependency, x: number, y: number) => {
+      setCtxMenu({ dep, x, y });
+    },
+    []
+  );
+
+  const handleDepChangeType = useCallback(
+    (depId: string, linkType: LinkType) => {
+      pushUndo({
+        type: "dep-update",
+        description: `Change dep type to ${linkType}`,
+        before: { depId, link_type: ctxMenu?.dep.link_type },
+        after: { depId, link_type: linkType },
+      });
+      updateDepMutation.mutate({ depId, patch: { link_type: linkType } });
+    },
+    [updateDepMutation, pushUndo, ctxMenu]
+  );
+
+  const handleDepChangeLag = useCallback(
+    (depId: string, lagValue: number, lagUnit: LagUnit) => {
+      updateDepMutation.mutate({
+        depId,
+        patch: { lag_value: lagValue, lag_unit: lagUnit },
+      });
+    },
+    [updateDepMutation]
+  );
+
+  const handleDepDelete = useCallback(
+    (depId: string) => {
+      const dep = dependencies.find((d) => d.id === depId);
+      if (dep) {
+        pushUndo({
+          type: "dep-delete",
+          description: `Delete dependency`,
+          before: dep,
+          after: null,
+        });
+      }
+      deleteDepMutation.mutate(depId);
+    },
+    [deleteDepMutation, dependencies, pushUndo]
+  );
+
+  // Dep panel update/delete handlers
+  const handlePanelUpdateDep = useCallback(
+    (
+      depId: string,
+      patch: { link_type?: LinkType; lag_value?: number; lag_unit?: LagUnit }
+    ) => {
+      updateDepMutation.mutate({ depId, patch });
+    },
+    [updateDepMutation]
+  );
+
+  const handlePanelDeleteDep = useCallback(
+    (depId: string) => {
+      deleteDepMutation.mutate(depId);
+    },
+    [deleteDepMutation]
+  );
+
+  const applyUndoEntry = useCallback(
+    (entry: UndoEntry, direction: "undo" | "redo") => {
+      const data = direction === "undo" ? entry.before : entry.after;
+
+      switch (entry.type) {
+        case "edit":
+        case "drag":
+        case "resize": {
+          const snapshot = data as Record<string, unknown>;
+          if (!snapshot?.taskUid) return;
+          const taskUid = snapshot.taskUid as string;
+          const patch: Record<string, unknown> = {};
+
+          if ("start_at" in snapshot) patch.start_at = snapshot.start_at;
+          if ("duration_minutes" in snapshot)
+            patch.duration_minutes = snapshot.duration_minutes;
+          if ("value" in snapshot && "field" in snapshot) {
+            const field = snapshot.field as string;
+            if (field === "name") patch.name = snapshot.value;
+            else if (field === "duration")
+              patch.duration_minutes = snapshot.value;
+            else if (field === "start") {
+              patch.start_at = snapshot.value;
+              patch.constraint_type = snapshot.value ? "SNET" : "ASAP";
+              patch.constraint_date = snapshot.value;
+            }
+          }
+
+          if (Object.keys(patch).length > 0) {
+            updateTaskMutation.mutate({ taskUid, patch: patch as any });
+          }
+          break;
+        }
+
+        case "link-create": {
+          break;
+        }
+
+        case "dep-delete": {
+          if (direction === "undo" && entry.before) {
+            const dep = entry.before as Dependency;
+            createDepMutation.mutate({
+              predecessor_task_uid: dep.predecessor_task_uid,
+              successor_task_uid: dep.successor_task_uid,
+              link_type: dep.link_type,
+              lag_value: dep.lag_value,
+              lag_unit: dep.lag_unit,
+            });
+          }
+          break;
+        }
+
+        case "dep-update": {
+          const snapshot = data as Record<string, unknown>;
+          if (snapshot?.depId) {
+            const patch: Record<string, unknown> = {};
+            if ("link_type" in snapshot) patch.link_type = snapshot.link_type;
+            if ("lag_value" in snapshot) patch.lag_value = snapshot.lag_value;
+            if ("lag_unit" in snapshot) patch.lag_unit = snapshot.lag_unit;
+            updateDepMutation.mutate({
+              depId: snapshot.depId as string,
+              patch: patch as any,
+            });
+          }
+          break;
+        }
+      }
+    },
+    [updateTaskMutation, createDepMutation, updateDepMutation]
+  );
+
+  // ── Undo / Redo (Ctrl-Z / Ctrl-Y) ─────────────────────────
+  useEffect(() => {
+    const handleUndoRedo = (e: KeyboardEvent) => {
+      if (editing) return;
+      const isCtrlZ = (e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey;
+      const isCtrlY =
+        (e.ctrlKey || e.metaKey) &&
+        (e.key === "y" || (e.key === "z" && e.shiftKey));
+
+      if (isCtrlZ) {
+        e.preventDefault();
+        const entry = undo();
+        if (entry) applyUndoEntry(entry, "undo");
+        return;
+      }
+      if (isCtrlY) {
+        e.preventDefault();
+        const entry = redo();
+        if (entry) applyUndoEntry(entry, "redo");
+      }
+    };
+
+    window.addEventListener("keydown", handleUndoRedo);
+    return () => window.removeEventListener("keydown", handleUndoRedo);
+  }, [applyUndoEntry, editing, redo, undo]);
+
+  // ── Keyboard navigation ────────────────────────────────────
+  const handleIndentOutdent = useCallback(
+    (taskUid: string, indent: boolean) => {
+      const task = taskMap.get(taskUid);
+      if (!task) return;
+      if (indent) {
+        const siblings = [...tasks]
+          .filter((t) => t.parent_id === task.parent_id && !t.archived_at)
+          .sort((a, b) => a.sort_order - b.sort_order);
+        const idx = siblings.findIndex((t) => t.task_uid === taskUid);
+        if (idx <= 0) return;
+        updateTaskMutation.mutate({
+          taskUid,
+          patch: { parent_id: siblings[idx - 1].task_uid },
+        });
+      } else {
+        if (!task.parent_id) return;
+        const parent = taskMap.get(task.parent_id);
+        if (!parent) return;
+        updateTaskMutation.mutate({
+          taskUid,
+          patch: { parent_id: parent.parent_id ?? null },
+        });
+      }
+    },
+    [taskMap, tasks, updateTaskMutation]
+  );
+
+  const handleAddTask = useCallback(() => {
+    const insertAfter = selectedTaskUid ?? undefined;
+    const selectedTask = selectedTaskUid ? taskMap.get(selectedTaskUid) : null;
+    createTaskMutation.mutate(
+      {
+        name: "New Task",
+        parent_id: selectedTask?.parent_id ?? null,
+        insert_after: insertAfter,
+      } as any,
+      {
+        onSuccess: (data) => {
+          if (data.task) {
+            selectTask(data.task.task_uid);
+          }
+        },
+      }
+    );
+  }, [createTaskMutation, selectedTaskUid, taskMap]);
+
+  const requestDeleteTasks = useCallback(
+    (taskUids: string[]) => {
+      if (taskUids.length === 0) return;
+      const uniqueTaskUids = Array.from(new Set(taskUids));
+      const names = uniqueTaskUids
+        .map((uid) => taskMap.get(uid)?.name)
+        .filter((value): value is string => Boolean(value));
+      setConfirmDialog({
+        kind: "tasks",
+        taskUids: uniqueTaskUids,
+        title:
+          uniqueTaskUids.length === 1
+            ? `Delete "${names[0] ?? "task"}"?`
+            : `Delete ${uniqueTaskUids.length} selected tasks?`,
+        description:
+          uniqueTaskUids.length === 1
+            ? "This also removes any child tasks and related dependency links."
+            : "This removes all selected tasks, any child tasks beneath them, and related dependency links.",
+      });
+    },
+    [taskMap]
+  );
+
+  const handleDeleteSelectedTask = useCallback(() => {
+    const taskUids =
+      selectedTaskUids.length > 0
+        ? selectedTaskUids
+        : selectedTaskUid
+        ? [selectedTaskUid]
+        : [];
+    requestDeleteTasks(taskUids);
+  }, [requestDeleteTasks, selectedTaskUid, selectedTaskUids]);
+
+  const confirmDeletion = useCallback(() => {
+    if (!confirmDialog) return;
+
+    if (confirmDialog.kind === "tasks") {
+      const taskUids = confirmDialog.taskUids;
+      const mutation =
+        taskUids.length === 1
+          ? deleteTaskMutation.mutate(taskUids[0], {
+              onSuccess: () => clearSelectedTasks(),
+            })
+          : deleteTasksMutation.mutate(taskUids, {
+              onSuccess: () => clearSelectedTasks(),
+            });
+      setConfirmDialog(null);
+      return mutation;
+    }
+
+    if (confirmDialog.savedViewId) {
+      deleteSavedViewMutation.mutate(confirmDialog.savedViewId, {
+        onSuccess: () => {
+          setActiveViewId("builtin:primary");
+        },
+      });
+    } else if (confirmDialog.builtInViewId && schedule) {
+      const nextHidden = Array.from(
+        new Set([...hiddenBuiltInViewIds, confirmDialog.builtInViewId])
+      );
+      updateScheduleMutation.mutate({
+        view_state: {
+          ...(schedule.view_state ?? {}),
+          hidden_builtin_views: nextHidden,
+        },
+      });
+      setActiveViewId("builtin:primary");
+      toast.success("Built-in view removed from this schedule");
+    }
+
+    setConfirmDialog(null);
+  }, [
+    clearSelectedTasks,
+    confirmDialog,
+    deleteSavedViewMutation,
+    deleteTaskMutation,
+    deleteTasksMutation,
+    hiddenBuiltInViewIds,
+    schedule,
+    updateScheduleMutation,
+  ]);
+
+  const closeSidePanels = useCallback(() => {
+    setActiveSidePanel(null);
+  }, []);
+
+  const openSidePanel = useCallback(
+    (panel: Exclude<SidePanelTab, null>) => {
+      if (panel !== "calendars" && !selectedTaskUid) {
+        toast.info("Select a task first to open that panel.");
+        return;
+      }
+      setActiveSidePanel((current) => (current === panel ? null : panel));
+    },
+    [selectedTaskUid]
+  );
+
+  const handleUndoClick = useCallback(() => {
+    const entry = undo();
+    if (entry) applyUndoEntry(entry, "undo");
+  }, [applyUndoEntry, undo]);
+
+  const handleRedoClick = useCallback(() => {
+    const entry = redo();
+    if (entry) applyUndoEntry(entry, "redo");
+  }, [applyUndoEntry, redo]);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (editing) return;
+      if ((e.target as HTMLElement)?.dataset?.editing === "true") return;
+
+      const selectedIdx = selectedTaskUid
+        ? flatRows.findIndex((r) => r.task.task_uid === selectedTaskUid)
+        : -1;
+
+      if (e.key === "Tab" && selectedTaskUid) {
+        e.preventDefault();
+        handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+        return;
+      }
+      if (
+        e.key === "Delete" &&
+        (selectedTaskUids.length > 0 || selectedTaskUid) &&
+        (e.metaKey || e.ctrlKey)
+      ) {
+        e.preventDefault();
+        handleDeleteSelectedTask();
+        return;
+      }
+      if (e.key === "ArrowDown" && flatRows.length > 0) {
+        e.preventDefault();
+        const nextIdx =
+          selectedIdx < 0 ? 0 : Math.min(flatRows.length - 1, selectedIdx + 1);
+        selectTask(flatRows[nextIdx].task.task_uid);
+        virtualizer.scrollToIndex(nextIdx, { align: "auto" });
+      } else if (e.key === "ArrowUp" && flatRows.length > 0) {
+        e.preventDefault();
+        const prevIdx = selectedIdx < 0 ? 0 : Math.max(0, selectedIdx - 1);
+        selectTask(flatRows[prevIdx].task.task_uid);
+        virtualizer.scrollToIndex(prevIdx, { align: "auto" });
+      } else if (e.key === "Enter" && selectedTaskUid) {
+        e.preventDefault();
+        setEditing({ taskUid: selectedTaskUid, field: "name" });
+      } else if (e.key === "Escape") {
+        selectTask(null);
+        closeSidePanels();
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [
+    closeSidePanels,
+    flatRows,
+    selectedTaskUid,
+    selectedTaskUids.length,
+    editing,
+    virtualizer,
+    selectTask,
+    handleDeleteSelectedTask,
+    handleIndentOutdent,
+  ]);
+
+  // ── Dep panel data ─────────────────────────────────────────
+  const selectedTask = selectedTaskUid
+    ? taskMap.get(selectedTaskUid)
+    : undefined;
+  const detailsPanelOpen =
+    activeSidePanel === "details" || activeSidePanel === "progress";
+  const calendarPanelOpen = activeSidePanel === "calendars";
+  const depPanelOpen = activeSidePanel === "links";
+  const selectedPreds = selectedTaskUid
+    ? predecessorMap.get(selectedTaskUid) ?? []
+    : [];
+  const selectedSuccs = selectedTaskUid
+    ? successorMap.get(selectedTaskUid) ?? []
+    : [];
+  const filterOptions = useMemo(
+    () => ({
+      area: uniqueOptions(tasks, taskMap, "area"),
+      trade: uniqueOptions(tasks, taskMap, "trade"),
+      zone: uniqueOptions(tasks, taskMap, "zone"),
+      building: uniqueOptions(tasks, taskMap, "building"),
+      level_floor: uniqueOptions(tasks, taskMap, "level_floor"),
+      responsible_company: uniqueOptions(tasks, taskMap, "responsible_company"),
+    }),
+    [taskMap, tasks]
+  );
+  const activeManualFilterCount = useMemo(() => {
+    return Object.entries(filters).filter(
+      ([, value]) => value !== "" && value !== false
+    ).length;
+  }, [filters]);
+  const activeFlagFilterCount =
+    Number(filters.critical) +
+    Number(filters.milestone) +
+    Number(filters.longLead) +
+    Number(filters.permitInspection);
+  const hasFilteringState =
+    activeManualFilterCount > 0 ||
+    activeViewFilters.length > 0 ||
+    showCriticalOnly ||
+    searchQuery.trim().length > 0;
+  const emptyStateTitle =
+    tasks.length === 0
+      ? "Start building your schedule"
+      : showCriticalOnly
+      ? "No critical tasks visible"
+      : hasFilteringState
+      ? "No tasks match the current view"
+      : "No tasks yet";
+  const emptyStateDescription =
+    tasks.length === 0
+      ? "Add your first task to start building logic, hierarchy, and timeline structure."
+      : showCriticalOnly
+      ? "Turn off Critical Only to bring the full schedule back into view."
+      : hasFilteringState
+      ? "Adjust the active view, search, or filters to bring tasks back into the workspace."
+      : "Add a task to start building your schedule.";
+
+  const closeRowMenu = useCallback(() => setRowMenu(null), []);
+
+  const insertTaskNear = useCallback(
+    (task: Task, position: "above" | "below") => {
+      const sorted = [...tasks]
+        .filter((t) => !t.archived_at)
+        .sort((a, b) => a.sort_order - b.sort_order);
+      const idx = sorted.findIndex((t) => t.task_uid === task.task_uid);
+      const insertAfter =
+        position === "below"
+          ? task.task_uid
+          : idx > 0
+          ? sorted[idx - 1].task_uid
+          : undefined;
+      createTaskMutation.mutate({
+        name: "New Task",
+        parent_id: task.parent_id,
+        insert_after: insertAfter,
+      } as any);
+      closeRowMenu();
+    },
+    [tasks, createTaskMutation, closeRowMenu]
+  );
+
+  const setTaskMilestone = useCallback(
+    (task: Task) => {
+      updateTaskMutation.mutate({
+        taskUid: task.task_uid,
+        patch: { is_milestone: true, duration_minutes: 0 },
+      });
+      closeRowMenu();
+    },
+    [updateTaskMutation, closeRowMenu]
+  );
+
+  const saveCurrentView = useCallback(() => {
+    const name = customViewName.trim();
+    if (!name) {
+      toast.warning("Name the view before saving");
+      return;
+    }
+    createSavedViewMutation.mutate({
+      name,
+      columns: visibleColumns.map((column) => ({
+        field: column.field,
+        width: columnWidths[column.field] ?? column.width,
+        visible: true,
+      })),
+      filters: [...activeViewFilters, ...manualFiltersToViewFilters(filters)],
+      sort_by: sortState,
+      group_by: activeGroupBy,
+      timescale,
+    });
+    setCustomViewName("");
+    setSaveViewOpen(false);
+  }, [
+    customViewName,
+    createSavedViewMutation,
+    visibleColumns,
+    columnWidths,
+    activeViewFilters,
+    filters,
+    sortState,
+    activeGroupBy,
+    timescale,
+  ]);
+
+  const handleTaskDetailsUpdate = useCallback(
+    (taskUid: string, patch: TaskUpdate) => {
+      updateTaskMutation.mutate({ taskUid, patch });
+    },
+    [updateTaskMutation]
+  );
+
+  const handleSetScheduleDefaultCalendar = useCallback(
+    (calendarId: string) => {
+      updateScheduleMutation.mutate({ default_calendar_id: calendarId });
+    },
+    [updateScheduleMutation]
+  );
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const totalVirtualHeight = virtualizer.getTotalSize();
+  const ganttCanvasWidth = Math.max(dateRange.totalWidth, ganttViewportWidth);
+  const sidePanelContent = calendarPanelOpen ? (
+    <CalendarManagerPanel
+      projectId={projectId}
+      calendars={calendars}
+      scheduleDefaultCalendarId={schedule?.default_calendar_id}
+      onSetScheduleDefault={handleSetScheduleDefaultCalendar}
+      onClose={closeSidePanels}
+    />
+  ) : detailsPanelOpen && selectedTask ? (
+    <TaskDetailsPanel
+      task={selectedTask}
+      calendars={calendars}
+      hoursPerDay={hoursPerDay}
+      onUpdateTask={handleTaskDetailsUpdate}
+      predecessors={selectedPreds}
+      taskMap={taskMap}
+      initialSection={activeSidePanel === "progress" ? "progress" : "details"}
+      onClose={closeSidePanels}
+    />
+  ) : depPanelOpen && selectedTask ? (
+    <DependencyEditorPanel
+      task={selectedTask}
+      taskMap={taskMap}
+      predecessors={selectedPreds}
+      successors={selectedSuccs}
+      onUpdateDep={handlePanelUpdateDep}
+      onDeleteDep={handlePanelDeleteDep}
+      onClose={closeSidePanels}
+    />
+  ) : null;
+
+  // ── Render ─────────────────────────────────────────────────
+  return (
+    <div
+      ref={containerRef}
+      className="scheduler-workspace flex min-h-0 flex-1 flex-col"
+    >
+      <div className="scheduler-toolbar">
+        <div className="scheduler-toolbar-row scheduler-toolbar-row-primary">
+          <div className="scheduler-toolbar-zone">
+            <div className="scheduler-toolbar-cluster">
+              <button
+                type="button"
+                onClick={handleAddTask}
+                className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
+                title="Add a new task"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Task</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  selectedTaskUid && handleIndentOutdent(selectedTaskUid, true)
+                }
+                disabled={!selectedTaskUid}
+                className="scheduler-toolbar-btn"
+                title="Indent selected task"
+              >
+                <IndentIncrease className="h-3.5 w-3.5" />
+                <span>Indent</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  selectedTaskUid && handleIndentOutdent(selectedTaskUid, false)
+                }
+                disabled={!selectedTaskUid}
+                className="scheduler-toolbar-btn"
+                title="Outdent selected task"
+              >
+                <IndentDecrease className="h-3.5 w-3.5" />
+                <span>Outdent</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelectedTask}
+                disabled={selectedTaskUids.length === 0 && !selectedTaskUid}
+                className="scheduler-toolbar-btn scheduler-toolbar-btn-danger"
+                title="Delete selected task"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {selectedTaskUids.length > 1
+                    ? `Delete (${selectedTaskUids.length})`
+                    : "Delete"}
+                </span>
+              </button>
+            </div>
+
+            <div className="scheduler-separator" />
+
+            <div className="scheduler-toolbar-cluster">
+              <button
+                type="button"
+                onClick={handleUndoClick}
+                disabled={undoCount === 0}
+                className="scheduler-toolbar-btn"
+                title="Undo (Ctrl+Z)"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRedoClick}
+                disabled={redoCount === 0}
+                className="scheduler-toolbar-btn"
+                title="Redo (Ctrl+Y)"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+                <span>Redo</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="scheduler-toolbar-zone scheduler-toolbar-zone-center">
+            <div className="scheduler-toolbar-cluster">
+              {(["day", "week", "month", "quarter"] as TimescaleLevel[]).map(
+                (level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    onClick={() => setTimescale(level)}
+                    className={`scheduler-toolbar-btn ${
+                      timescale === level ? "scheduler-btn-active" : ""
+                    }`}
+                  >
+                    {level.charAt(0).toUpperCase() + level.slice(1)}
+                  </button>
+                )
+              )}
+            </div>
+
+            <div className="scheduler-separator" />
+
+            <div className="scheduler-toolbar-cluster">
+              <button
+                type="button"
+                onClick={toggleCriticalPath}
+                className={`scheduler-toolbar-btn ${
+                  showCriticalPath ? "scheduler-btn-critical" : ""
+                }`}
+                title="Toggle critical path highlighting"
+              >
+                Critical Path
+              </button>
+              <button
+                type="button"
+                onClick={toggleCriticalOnly}
+                className={`scheduler-toolbar-btn ${
+                  showCriticalOnly ? "scheduler-btn-active" : ""
+                }`}
+                title="Show only critical tasks and their summary parents"
+              >
+                Critical Only
+              </button>
+              <label
+                className="scheduler-toolbar-field"
+                title="Critical threshold in working days"
+              >
+                <span className="scheduler-subtle">Threshold</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={thresholdInput}
+                  onChange={(e) => setThresholdInput(e.target.value)}
+                  onBlur={commitCriticalThreshold}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  className="scheduler-toolbar-number"
+                />
+                <span className="scheduler-subtle">d</span>
+              </label>
+            </div>
+
+            <div className="scheduler-separator" />
+
+            <button
+              type="button"
+              onClick={scrollToToday}
+              className="scheduler-toolbar-btn"
+              title="Scroll Gantt to today"
+            >
+              Today
+            </button>
+
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((value) => !value)}
+                className={`scheduler-toolbar-btn ${
+                  moreMenuOpen ? "scheduler-btn-active" : ""
+                }`}
+                title="More scheduling actions"
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+                <span>More</span>
+              </button>
+
+              {moreMenuOpen && (
+                <div
+                  className="scheduler-popover fixed z-[9999] w-[220px]"
+                  style={{
+                    top:
+                      (moreMenuRef.current?.getBoundingClientRect().bottom ??
+                        0) + 6,
+                    right:
+                      window.innerWidth -
+                      (moreMenuRef.current?.getBoundingClientRect().right ?? 0),
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveBaselineMutation.mutate("Primary Baseline");
+                      setMoreMenuOpen(false);
+                    }}
+                    disabled={
+                      saveBaselineMutation.isPending || tasks.length === 0
+                    }
+                    className="scheduler-menu-item"
+                  >
+                    Save Baseline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBaseline((value) => !value);
+                      setMoreMenuOpen(false);
+                    }}
+                    disabled={!baselineSnapshot}
+                    className="scheduler-menu-item"
+                  >
+                    {showBaseline ? "Hide Baseline" : "Show Baseline"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="scheduler-toolbar-zone justify-end">
+            <span
+              className={`scheduler-status-indicator ${
+                saveStatus === "saving"
+                  ? "is-saving"
+                  : saveStatus === "error"
+                  ? "is-error"
+                  : saveStatus === "unsaved"
+                  ? "is-unsaved"
+                  : "is-saved"
+              }`}
+              title="Save status"
+            >
+              {saveStatus === "saving"
+                ? "Saving..."
+                : saveStatus === "error"
+                ? "Error"
+                : saveStatus === "unsaved"
+                ? "Unsaved changes"
+                : "Saved ✓"}
+            </span>
+          </div>
+        </div>
+
+        <div className="scheduler-subtoolbar">
+          <div className="scheduler-toolbar-row scheduler-toolbar-row-secondary">
+            <div className="scheduler-toolbar-zone min-w-0 flex-1">
+              <label className="scheduler-view-picker">
+                <span className="scheduler-view-picker-label">View</span>
+                <select
+                  value={activeViewId}
+                  onChange={(e) => setActiveViewId(e.target.value)}
+                  className="scheduler-view-picker-select"
+                  title="Select view"
+                >
+                  <optgroup label="Built-in views">
+                    {visibleBuiltInViews.map((view) => (
+                      <option key={view.id} value={`builtin:${view.id}`}>
+                        {view.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  {savedViews.length > 0 && (
+                    <optgroup label="Saved views">
+                      {savedViews.map((view) => (
+                        <option key={view.id} value={`saved:${view.id}`}>
+                          {view.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                <ChevronDown className="pointer-events-none h-3.5 w-3.5 scheduler-subtle" />
+              </label>
+
+              <label className="scheduler-search">
+                <Search className="h-3.5 w-3.5 scheduler-subtle" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search tasks"
+                  className="scheduler-search-input"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((value) => !value)}
+                className={`scheduler-toolbar-btn scheduler-toolbar-btn-compact ${
+                  filtersOpen || activeManualFilterCount > 0
+                    ? "scheduler-btn-active"
+                    : "scheduler-input"
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                <span>
+                  Filters
+                  {activeManualFilterCount > 0
+                    ? ` (${activeManualFilterCount})`
+                    : ""}
+                </span>
+              </button>
+
+              {(activeManualFilterCount > 0 || searchQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilters(EMPTY_FILTERS);
+                    setSearchQuery("");
+                  }}
+                  className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                >
+                  Clear
+                </button>
+              )}
+
+              {activeGroupBy && (
+                <span className="scheduler-chip rounded-full px-2 py-1 text-[11px] font-semibold">
+                  Grouped by {activeGroupBy.replace("_", " ")}
+                </span>
+              )}
+            </div>
+
+            <div className="scheduler-toolbar-zone shrink-0 justify-end">
+              <ImportExportControls
+                projectId={projectId}
+                scheduleId={scheduleId}
+                visibleColumns={visibleColumns}
+                visibleTaskUids={flatRows.map((row) => row.task.task_uid)}
+                selectedTaskUid={selectedTaskUid}
+                hoursPerDay={hoursPerDay}
+              />
+
+              <div className="scheduler-separator" />
+
+              {saveViewOpen ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    value={customViewName}
+                    onChange={(e) => setCustomViewName(e.target.value)}
+                    placeholder="View name"
+                    className="scheduler-input h-8 w-[156px] rounded-md px-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={saveCurrentView}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact scheduler-btn-active"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveViewOpen(false);
+                      setCustomViewName("");
+                    }}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSaveViewOpen(true)}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact scheduler-input"
+                  >
+                    Save View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeSavedView) {
+                        setConfirmDialog({
+                          kind: "view",
+                          savedViewId: activeSavedView.id,
+                          title: `Delete "${activeSavedView.name}"?`,
+                          description:
+                            "This custom view will be removed from the schedule.",
+                        });
+                        return;
+                      }
+                      if (
+                        activeBuiltInView?.id &&
+                        activeBuiltInView.id !== "primary"
+                      ) {
+                        setConfirmDialog({
+                          kind: "view",
+                          builtInViewId: activeBuiltInView.id,
+                          title: `Remove "${activeBuiltInView.name}" from this schedule?`,
+                          description:
+                            "This hides the built-in view for this schedule only. You can restore built-in views later.",
+                        });
+                        return;
+                      }
+                      toast.info(
+                        "Primary Planning stays available as the fallback view."
+                      );
+                    }}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                    title="Delete the active view"
+                  >
+                    Delete View
+                  </button>
+                  {hiddenBuiltInViewIds.length > 0 && schedule ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateScheduleMutation.mutate({
+                          view_state: {
+                            ...(schedule.view_state ?? {}),
+                            hidden_builtin_views: [],
+                          },
+                        })
+                      }
+                      className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                      title="Restore hidden built-in views"
+                    >
+                      Restore Views
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {filtersOpen && (
+            <div className="scheduler-filter-bar grid grid-cols-[repeat(auto-fit,minmax(126px,1fr))] gap-2 px-3 py-2">
+              <FilterSelect
+                label="Area"
+                value={filters.area}
+                options={filterOptions.area}
+                onChange={(value) =>
+                  setFilters((prev) => ({ ...prev, area: value }))
+                }
+              />
+              <FilterSelect
+                label="Trade"
+                value={filters.trade}
+                options={filterOptions.trade}
+                onChange={(value) =>
+                  setFilters((prev) => ({ ...prev, trade: value }))
+                }
+              />
+              <FilterSelect
+                label="Level"
+                value={filters.level_floor}
+                options={filterOptions.level_floor}
+                onChange={(value) =>
+                  setFilters((prev) => ({ ...prev, level_floor: value }))
+                }
+              />
+              <FilterSelect
+                label="Company"
+                value={filters.responsible_company}
+                options={filterOptions.responsible_company}
+                onChange={(value) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    responsible_company: value,
+                  }))
+                }
+              />
+              <RangeFilter
+                label="%"
+                min={filters.percentMin}
+                max={filters.percentMax}
+                onMin={(value) =>
+                  setFilters((prev) => ({ ...prev, percentMin: value }))
+                }
+                onMax={(value) =>
+                  setFilters((prev) => ({ ...prev, percentMax: value }))
+                }
+              />
+              <RangeFilter
+                label="Float"
+                min={filters.floatMin}
+                max={filters.floatMax}
+                onMin={(value) =>
+                  setFilters((prev) => ({ ...prev, floatMin: value }))
+                }
+                onMax={(value) =>
+                  setFilters((prev) => ({ ...prev, floatMax: value }))
+                }
+              />
+              <label className="scheduler-input flex h-8 items-center gap-1 rounded px-2 text-[11px] font-semibold">
+                Date
+                <input
+                  type="date"
+                  value={filters.dateFrom}
+                  onChange={(e) =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      dateFrom: e.target.value,
+                    }))
+                  }
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                />
+                <span>-</span>
+                <input
+                  type="date"
+                  value={filters.dateTo}
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, dateTo: e.target.value }))
+                  }
+                  className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                />
+              </label>
+              <div
+                ref={flagsMenuRef}
+                className="relative flex h-8 items-center"
+              >
+                <button
+                  type="button"
+                  onClick={() => setFlagsMenuOpen((value) => !value)}
+                  className={`scheduler-toolbar-btn scheduler-toolbar-btn-compact ${
+                    flagsMenuOpen || activeFlagFilterCount > 0
+                      ? "scheduler-btn-active"
+                      : "scheduler-input"
+                  }`}
+                  title="Task flags"
+                >
+                  <span>
+                    Flags
+                    {activeFlagFilterCount > 0
+                      ? ` (${activeFlagFilterCount})`
+                      : ""}
+                  </span>
+                  <ChevronDown className="h-3 w-3 opacity-70" />
+                </button>
+
+                {flagsMenuOpen && (
+                  <div className="scheduler-popover absolute right-0 top-full z-30 mt-2 w-52 p-3">
+                    <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--sched-text-muted)]">
+                      Flag filters
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <QuickToggle
+                        active={filters.critical}
+                        label="Critical"
+                        onClick={() =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            critical: !prev.critical,
+                          }))
+                        }
+                      />
+                      <QuickToggle
+                        active={filters.milestone}
+                        label="Milestone"
+                        onClick={() =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            milestone: !prev.milestone,
+                          }))
+                        }
+                      />
+                      <QuickToggle
+                        active={filters.longLead}
+                        label="Long Lead"
+                        onClick={() =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            longLead: !prev.longLead,
+                          }))
+                        }
+                      />
+                      <QuickToggle
+                        active={filters.permitInspection}
+                        label="Permit"
+                        onClick={() =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            permitInspection: !prev.permitInspection,
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Main split area ──────────────────────────────── */}
+      <div className="scheduler-main relative flex flex-1 overflow-hidden">
+        {/* ── LEFT PANE: Grid ─────────────────────────────── */}
+        <div
+          className="scheduler-grid-pane flex flex-col overflow-hidden"
+          style={{
+            width:
+              splitPx ??
+              clampGridSplit(
+                Math.round(
+                  workspaceWidth * (workspaceWidth < 1100 ? 0.5 : 0.38)
+                )
+              ),
+            minWidth: gridMinWidth,
+          }}
+        >
+          {/* Grid header — clips to pane width, scrolls with body */}
+          <div ref={gridHeaderRef} className="overflow-hidden shrink-0">
+            <GridHeader
+              columnWidths={columnWidths}
+              columns={visibleColumns}
+              onResize={resizeColumn}
+              sortState={sortState}
+              onSort={handleSort}
+            />
+          </div>
+
+          {/* Grid body (vertical scroll hidden — synced from gantt) */}
+          <div
+            ref={gridBodyRef}
+            className="flex-1 overflow-x-auto"
+            style={{ overflowY: "hidden" }}
+            onWheelCapture={(e) => {
+              if (!ganttBodyRef.current || Math.abs(e.deltaY) < 0.5) return;
+              ganttBodyRef.current.scrollTop += e.deltaY;
+              e.preventDefault();
+            }}
+            onScroll={(e) => {
+              // Sync header horizontal scroll with body
+              if (gridHeaderRef.current) {
+                gridHeaderRef.current.scrollLeft = (
+                  e.target as HTMLDivElement
+                ).scrollLeft;
+              }
+            }}
+          >
+            <div
+              style={{
+                height: totalVirtualHeight,
+                width: totalGridWidth,
+                position: "relative",
+              }}
+            >
+              {virtualItems.map((vRow) => {
+                const row = flatRows[vRow.index];
+                if (!row) return null;
+                return (
+                  <div
+                    key={row.task.task_uid}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: totalGridWidth,
+                      height: vRow.size,
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                  >
+                    <GridRow
+                      task={row.task}
+                      tasks={tasks}
+                      dependencies={dependencies}
+                      taskMap={taskMap}
+                      isSelected={selectedTaskUid === row.task.task_uid}
+                      isChecked={selectedTaskUids.includes(row.task.task_uid)}
+                      hasChildren={row.hasChildren}
+                      isExpanded={!collapsedTasks.has(row.task.task_uid)}
+                      editingField={
+                        editing?.taskUid === row.task.task_uid
+                          ? editing.field
+                          : null
+                      }
+                      columnWidths={columnWidths}
+                      columns={visibleColumns}
+                      baselineTaskMap={baselineTaskMap}
+                      onSelect={() =>
+                        selectAndRevealTask(row.task.task_uid, true)
+                      }
+                      onToggleCheck={() =>
+                        toggleTaskSelection(row.task.task_uid)
+                      }
+                      onContextMenu={(x, y) =>
+                        setRowMenu({ task: row.task, x, y })
+                      }
+                      onToggleExpand={() => toggleExpand(row.task.task_uid)}
+                      onStartEdit={(field) =>
+                        setEditing({ taskUid: row.task.task_uid, field })
+                      }
+                      onCommitEdit={(field, value) =>
+                        commitEdit(row.task.task_uid, field, value)
+                      }
+                      onCancelEdit={() => setEditing(null)}
+                      hoursPerDay={hoursPerDay}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* ── DIVIDER ─────────────────────────────────────── */}
+        <div
+          className="scheduler-divider group relative flex w-[4px] cursor-col-resize items-center justify-center transition-colors"
+          onMouseDown={handleSplitDragStart}
+          onDoubleClick={handleSplitDoubleClick}
+          title="Drag to resize. Double-click to reset."
+        >
+          <div className="h-6 w-[2px] rounded-full bg-[var(--sched-border-strong)] transition-colors group-hover:bg-[var(--brand-teal)]" />
+        </div>
+
+        {/* ── RIGHT PANE: Gantt (hidden when a side panel is open) ── */}
+        <div className="scheduler-gantt-pane flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Timescale header (syncs with horizontal scroll) */}
+          <div className="overflow-hidden" style={{ height: HEADER_HEIGHT }}>
+            <div
+              style={{
+                transform: `translateX(-${ganttScrollLeft}px)`,
+                height: TIMESCALE_HEADER_HEIGHT,
+              }}
+            >
+              <GanttTimescaleHeader
+                dateRange={dateRange}
+                zoom={timescale}
+                scrollLeft={ganttScrollLeft}
+                viewportWidth={ganttViewportWidth}
+              />
+            </div>
+          </div>
+
+          {/* Gantt body (drives vertical scroll + has horizontal scroll) */}
+          <div
+            ref={ganttBodyRef}
+            className="scheduler-gantt-body flex-1 overflow-auto"
+            onScroll={handleGanttScrollAll}
+          >
+            <div
+              className="relative"
+              style={{
+                height: totalVirtualHeight,
+                width: ganttCanvasWidth,
+                minHeight: "100%",
+              }}
+            >
+              {/* Non-working day shading */}
+              {nonWorkingColumns.map((col, i) => (
+                <div
+                  key={`nw-${i}`}
+                  className="absolute top-0 pointer-events-none"
+                  style={{
+                    left: col.x,
+                    width: col.width,
+                    height: totalVirtualHeight,
+                    background:
+                      col.reason === "holiday" || col.reason === "exception"
+                        ? "repeating-linear-gradient(180deg, rgba(248,113,113,0.12) 0px, rgba(248,113,113,0.12) 32px, rgba(248,113,113,0.06) 32px, rgba(248,113,113,0.06) 64px)"
+                        : "repeating-linear-gradient(180deg, rgba(15,23,42,0.58) 0px, rgba(15,23,42,0.58) 32px, rgba(15,23,42,0.34) 32px, rgba(15,23,42,0.34) 64px)",
+                  }}
+                />
+              ))}
+
+              {/* Row alternate striping */}
+              {virtualItems.map((vRow) => {
+                if (vRow.index % 2 === 0) return null;
+                return (
+                  <div
+                    key={`stripe-${vRow.index}`}
+                    className="absolute left-0 pointer-events-none"
+                    style={{
+                      top: vRow.start,
+                      width: "100%",
+                      height: vRow.size,
+                      background: "rgba(148,163,184,0.035)",
+                    }}
+                  />
+                );
+              })}
+
+              {/* Grid lines (horizontal) */}
+              {virtualItems.map((vRow) => (
+                <div
+                  key={`hline-${vRow.index}`}
+                  className="absolute left-0 pointer-events-none"
+                  style={{
+                    top: vRow.start + vRow.size - 1,
+                    width: "100%",
+                    height: 1,
+                    background: "var(--sched-grid-line-soft)",
+                  }}
+                />
+              ))}
+
+              {/* Today line */}
+              {todayX > 0 && todayX < ganttCanvasWidth && (
+                <div
+                  className="absolute top-0 z-20 pointer-events-none"
+                  style={{
+                    left: todayX - 1,
+                    width: 2,
+                    height: totalVirtualHeight,
+                    background: "var(--color-today, #ed8936)",
+                    boxShadow: "0 0 8px rgba(237,137,54,0.3)",
+                  }}
+                >
+                  <div
+                    className="absolute -left-3 top-0 rounded-b-sm px-1 py-px text-[8px] font-bold uppercase tracking-wider text-white"
+                    style={{ background: "var(--color-today, #ed8936)" }}
+                  >
+                    Today
+                  </div>
+                </div>
+              )}
+
+              {/* Task bars (interactive) */}
+              {virtualItems.map((vRow) => {
+                const row = flatRows[vRow.index];
+                if (!row) return null;
+                return (
+                  <div
+                    key={`bar-${row.task.task_uid}`}
+                    className="absolute left-0"
+                    style={{
+                      top: vRow.start,
+                      width: ganttCanvasWidth,
+                      height: vRow.size,
+                    }}
+                  >
+                    {/* Selection highlight behind bar */}
+                    {selectedTaskUid === row.task.task_uid && (
+                      <div
+                        className="absolute inset-0 pointer-events-none"
+                        style={{ background: "var(--sched-selected)" }}
+                      />
+                    )}
+                    {showBaseline && baselineTaskMap.has(row.task.task_uid) && (
+                      <BaselineBar
+                        baselineTask={baselineTaskMap.get(row.task.task_uid)!}
+                        dateRange={dateRange}
+                        pxPerDay={pxPerDay}
+                        hoursPerDay={hoursPerDay}
+                        isMilestone={row.task.is_milestone}
+                      />
+                    )}
+                    <InteractiveGanttRow
+                      task={row.task}
+                      dateRange={dateRange}
+                      pxPerDay={pxPerDay}
+                      isSelected={selectedTaskUid === row.task.task_uid}
+                      isCritical={showCriticalPath && row.task.is_critical}
+                      hasChildren={row.hasChildren}
+                      dragState={
+                        dragState?.taskUid === row.task.task_uid
+                          ? dragState
+                          : null
+                      }
+                      isConnectorDragging={isConnectorDragging}
+                      onSelect={() =>
+                        selectAndRevealTask(row.task.task_uid, false)
+                      }
+                      onDragStart={handleDragStart}
+                      onConnectorDragStart={handleConnectorDragStart}
+                      onConnectorDrop={handleConnectorDrop}
+                    />
+                  </div>
+                );
+              })}
+
+              {/* Dependency lines + connector drag line */}
+              <DependencyOverlay
+                dependencies={dependencies}
+                tasks={tasks}
+                taskMap={taskMap}
+                dateRange={dateRange}
+                pxPerDay={pxPerDay}
+                rowIndexMap={rowIndexMap}
+                totalHeight={totalVirtualHeight}
+                totalWidth={ganttCanvasWidth}
+                onContextMenu={handleDepContextMenu}
+                showCriticalPath={showCriticalPath}
+                connectorDrag={connectorDrag}
+                ganttBodyRef={ganttBodyRef}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* ── RIGHT RAIL — icon-only toggle buttons ──────
+            Single "Task" entry opens the side panel; Details, Progress,
+            Predecessors and Explain are tabs *inside* the panel — having
+            two rail buttons that opened the same panel was confusing. */}
+        <aside className="scheduler-right-rail" aria-label="Workspace panels">
+          <button
+            type="button"
+            onClick={() => openSidePanel("progress")}
+            disabled={!selectedTask}
+            className={`scheduler-rail-button ${
+              activeSidePanel === "details" || activeSidePanel === "progress"
+                ? "is-active"
+                : ""
+            }`}
+            title={selectedTask ? "Task" : "Select a task first"}
+          >
+            <FileText className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openSidePanel("calendars")}
+            className={`scheduler-rail-button ${
+              activeSidePanel === "calendars" ? "is-active" : ""
+            }`}
+            title="Calendar Manager"
+          >
+            <CalendarDays className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openSidePanel("links")}
+            disabled={!selectedTask}
+            className={`scheduler-rail-button ${
+              activeSidePanel === "links" ? "is-active" : ""
+            }`}
+            title={selectedTask ? "Dependency Links" : "Select a task first"}
+          >
+            <Link2 className="h-4 w-4" />
+          </button>
+        </aside>
+
+        {/* ── SIDE PANELS — replace Gantt area when open ──── */}
+        {inlineSidePanel && sidePanelContent && (
+          <>
+            <div
+              className="scheduler-side-panel-divider group relative flex w-[4px] cursor-col-resize items-center justify-center transition-colors"
+              onMouseDown={handlePanelDragStart}
+              title="Drag to resize the side panel"
+            >
+              <div className="h-6 w-[2px] rounded-full bg-[var(--sched-border-strong)] transition-colors group-hover:bg-[var(--brand-teal)]" />
+            </div>
+            <div
+              className="scheduler-side-panel-shell"
+              style={{ width: effectivePanelWidth }}
+            >
+              {sidePanelContent}
+            </div>
+          </>
+        )}
+
+        {overlaySidePanel && sidePanelContent && (
+          <div
+            className="scheduler-side-panel-overlay"
+            style={{
+              width: Math.min(
+                Math.max(panelMinWidth, panelWidth),
+                workspaceWidth - 52
+              ),
+            }}
+          >
+            {sidePanelContent}
+          </div>
+        )}
+
+        {flatRows.length === 0 && !sidePanelContent && (
+          <div
+            className="absolute inset-0 z-[1] flex items-center justify-center p-6"
+            aria-live="polite"
+          >
+            <div className="flex flex-col items-center gap-4 text-center">
+              {/* Icon */}
+              <div
+                className="flex h-12 w-12 items-center justify-center rounded-xl"
+                style={{
+                  background: "rgba(45, 189, 182, 0.12)",
+                  border: "1px solid rgba(45, 189, 182, 0.25)",
+                }}
+              >
+                <CalendarDays
+                  className="h-5 w-5"
+                  style={{ color: "var(--sched-text-muted)" }}
+                />
+              </div>
+
+              {/* Text */}
+              <div>
+                <p
+                  className="text-sm font-semibold"
+                  style={{ color: "var(--sched-text)" }}
+                >
+                  {emptyStateTitle}
+                </p>
+                <p
+                  className="mt-1 max-w-[280px] text-[12px] leading-relaxed"
+                  style={{ color: "var(--sched-text-muted)" }}
+                >
+                  {emptyStateDescription}
+                </p>
+              </div>
+
+              {/* Actions */}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {tasks.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleAddTask}
+                    className="scheduler-btn scheduler-btn-active flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add first task
+                  </button>
+                ) : (
+                  <>
+                    {showCriticalOnly && (
+                      <button
+                        type="button"
+                        onClick={toggleCriticalOnly}
+                        className="scheduler-btn flex h-8 items-center rounded-md px-3 text-[12px] font-medium"
+                        style={{
+                          border: "1px solid var(--sched-border)",
+                          color: "var(--sched-text-muted)",
+                        }}
+                      >
+                        Show all tasks
+                      </button>
+                    )}
+                    {hasFilteringState && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilters(EMPTY_FILTERS);
+                          setSearchQuery("");
+                          setActiveViewId("builtin:primary");
+                          if (showCriticalOnly) toggleCriticalOnly();
+                        }}
+                        className="scheduler-btn flex h-8 items-center rounded-md px-3 text-[12px] font-medium"
+                        style={{
+                          border: "1px solid var(--sched-border)",
+                          color: "var(--sched-text-muted)",
+                        }}
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleAddTask}
+                      className="scheduler-btn scheduler-btn-active flex h-8 items-center gap-1.5 rounded-md px-3 text-[12px] font-medium"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add task
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Dependency context menu */}
+      {ctxMenu && (
+        <DependencyContextMenu
+          dependency={ctxMenu.dep}
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          predName={taskMap.get(ctxMenu.dep.predecessor_task_uid)?.name ?? "?"}
+          succName={taskMap.get(ctxMenu.dep.successor_task_uid)?.name ?? "?"}
+          onChangeType={handleDepChangeType}
+          onChangeLag={handleDepChangeLag}
+          onDelete={handleDepDelete}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {rowMenu && (
+        <GridRowContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          task={rowMenu.task}
+          onIndent={() => {
+            handleIndentOutdent(rowMenu.task.task_uid, true);
+            closeRowMenu();
+          }}
+          onOutdent={() => {
+            handleIndentOutdent(rowMenu.task.task_uid, false);
+            closeRowMenu();
+          }}
+          onInsertAbove={() => insertTaskNear(rowMenu.task, "above")}
+          onInsertBelow={() => insertTaskNear(rowMenu.task, "below")}
+          onDelete={() => {
+            requestDeleteTasks([rowMenu.task.task_uid]);
+            closeRowMenu();
+          }}
+          onSetMilestone={() => setTaskMilestone(rowMenu.task)}
+          onClose={closeRowMenu}
+        />
+      )}
+      {confirmDialog && (
+        <ConfirmDialog
+          title={confirmDialog.title}
+          description={confirmDialog.description}
+          confirmLabel={
+            confirmDialog.kind === "tasks" ? "Delete" : "Delete View"
+          }
+          busy={
+            deleteTaskMutation.isPending ||
+            deleteTasksMutation.isPending ||
+            deleteSavedViewMutation.isPending ||
+            updateScheduleMutation.isPending
+          }
+          onCancel={() => setConfirmDialog(null)}
+          onConfirm={confirmDeletion}
+        />
+      )}
+    </div>
+  );
+}
+
+function GridRowContextMenu({
+  x,
+  y,
+  task,
+  onIndent,
+  onOutdent,
+  onInsertAbove,
+  onInsertBelow,
+  onDelete,
+  onSetMilestone,
+  onClose,
+}: {
+  x: number;
+  y: number;
+  task: Task;
+  onIndent: () => void;
+  onOutdent: () => void;
+  onInsertAbove: () => void;
+  onInsertBelow: () => void;
+  onDelete: () => void;
+  onSetMilestone: () => void;
+  onClose: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  // After mount, measure the menu and flip it so it always stays inside
+  // the viewport — right-clicking the last task no longer hides options
+  // below the bottom edge.
+  const [adjusted, setAdjusted] = useState<{ left: number; top: number }>({
+    left: x,
+    top: y,
+  });
+
+  useEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const margin = 8;
+    let left = x;
+    let top = y;
+    if (top + rect.height > window.innerHeight - margin) {
+      top = Math.max(margin, window.innerHeight - rect.height - margin);
+    }
+    if (left + rect.width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - rect.width - margin);
+    }
+    if (left !== adjusted.left || top !== adjusted.top) {
+      setAdjusted({ left, top });
+    }
+    // Only re-measure when the requested anchor changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [x, y]);
+
+  useEffect(() => {
+    const close = () => onClose();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [onClose]);
+
+  const itemClass = "scheduler-context-item";
+
+  return (
+    <div
+      ref={menuRef}
+      className="scheduler-context-menu fixed z-50 min-w-[180px] py-1"
+      style={{ left: adjusted.left, top: adjusted.top }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="border-b border-[var(--sched-border)] px-3 py-2 text-[11px] font-bold uppercase scheduler-subtle">
+        Task {task.display_id}
+      </div>
+      <button className={itemClass} onClick={onInsertAbove}>
+        Insert Above
+      </button>
+      <button className={itemClass} onClick={onInsertBelow}>
+        Insert Below
+      </button>
+      <button className={itemClass} onClick={onIndent}>
+        Indent
+      </button>
+      <button className={itemClass} onClick={onOutdent}>
+        Outdent
+      </button>
+      <button className={itemClass} onClick={onSetMilestone}>
+        Set Milestone
+      </button>
+      <button className={`${itemClass} text-red-300`} onClick={onDelete}>
+        Delete
+      </button>
+    </div>
+  );
+}
+
+function ConfirmDialog({
+  title,
+  description,
+  confirmLabel,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+      <div className="scheduler-panel w-full max-w-md rounded-xl border border-[var(--sched-border-strong)] shadow-[var(--sched-shadow)]">
+        <div className="border-b border-[var(--sched-border)] px-5 py-4">
+          <div className="text-base font-semibold text-[var(--sched-text)]">
+            {title}
+          </div>
+          <div className="mt-1 text-sm text-[var(--sched-text-muted)]">
+            {description}
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-2 px-5 py-4">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="scheduler-toolbar-btn h-9 px-4"
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="scheduler-toolbar-btn h-9 border border-red-400/30 bg-red-500/12 px-4 text-red-200 hover:bg-red-500/18"
+            disabled={busy}
+          >
+            {busy ? "Working..." : confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="scheduler-select h-8 w-full rounded px-2 text-xs font-semibold"
+      title={`Filter by ${label}`}
+    >
+      <option value="">{label}</option>
+      {options.map((option) => (
+        <option key={option} value={option}>
+          {option}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function QuickToggle({
+  active,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`h-8 rounded-full px-2.5 text-xs font-semibold ring-1 transition ${
+        active ? "scheduler-btn-active" : "scheduler-btn scheduler-input"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function RangeFilter({
+  label,
+  min,
+  max,
+  onMin,
+  onMax,
+}: {
+  label: string;
+  min: string;
+  max: string;
+  onMin: (value: string) => void;
+  onMax: (value: string) => void;
+}) {
+  return (
+    <label className="scheduler-input flex h-8 items-center gap-1 rounded px-2 text-[11px] font-semibold">
+      {label}
+      <input
+        type="number"
+        value={min}
+        onChange={(e) => onMin(e.target.value)}
+        placeholder="min"
+        className="w-10 bg-transparent text-right text-xs outline-none"
+      />
+      <span>-</span>
+      <input
+        type="number"
+        value={max}
+        onChange={(e) => onMax(e.target.value)}
+        placeholder="max"
+        className="w-10 bg-transparent text-right text-xs outline-none"
+      />
+    </label>
+  );
+}

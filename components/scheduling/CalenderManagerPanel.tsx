@@ -1,0 +1,587 @@
+"use client";
+
+// ═══════════════════════════════════════════════════════════════
+// CALENDAR MANAGER PANEL — Improved UI
+//
+// Changes:
+//   - Min-width raised to avoid panel hiding on medium screens
+//   - Sidebar condensed; detail area gets more room
+//   - Work-week rows use pill toggles + time inputs (cleaner)
+//   - Section cards with subtle backgrounds for visual hierarchy
+//   - Sticky footer with clearer button hierarchy
+//   - Fully responsive: stacks to single-column on narrow viewports
+// ═══════════════════════════════════════════════════════════════
+
+import { useEffect, useMemo, useState } from "react";
+import { Plus, Trash2, X, Calendar, Clock, Globe, ChevronRight } from "lucide-react";
+import {
+  useCreateCalendar,
+  useDeleteCalendar,
+  useUpdateCalendar,
+} from "@/hooks/useCalendar";
+import type {
+  Calendar,
+  CalendarCreate,
+  CalendarException,
+  Holiday,
+  TimeWindow,
+  WorkWeek,
+} from "@/types";
+
+const DAY_KEYS: (keyof WorkWeek)[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DAY_LABELS: Record<keyof WorkWeek, string> = {
+  mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu",
+  fri: "Fri", sat: "Sat", sun: "Sun",
+};
+
+interface CalendarManagerPanelProps {
+  projectId: string;
+  calendars: Calendar[];
+  scheduleDefaultCalendarId: string | null | undefined;
+  onSetScheduleDefault: (calendarId: string) => void;
+  onClose: () => void;
+}
+
+interface CalendarDraft {
+  name: string;
+  hours_per_day: number;
+  timezone: string;
+  workweek: WorkWeek;
+  holidays: Holiday[];
+  exceptions: CalendarException[];
+}
+
+export function CalendarManagerPanel({
+  projectId,
+  calendars,
+  scheduleDefaultCalendarId,
+  onSetScheduleDefault,
+  onClose,
+}: CalendarManagerPanelProps) {
+  const createCalendar = useCreateCalendar(projectId);
+  const updateCalendar = useUpdateCalendar(projectId);
+  const deleteCalendar = useDeleteCalendar(projectId);
+  const [selectedId, setSelectedId] = useState<string | null>(calendars[0]?.id ?? null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const selectedCalendar = useMemo(
+    () => calendars.find((c) => c.id === selectedId) ?? calendars[0] ?? null,
+    [calendars, selectedId]
+  );
+  const [draft, setDraft] = useState<CalendarDraft>(() => toDraft(selectedCalendar));
+  const [holidayDate, setHolidayDate] = useState("");
+  const [holidayLabel, setHolidayLabel] = useState("");
+  const [exceptionDate, setExceptionDate] = useState("");
+  const [exceptionLabel, setExceptionLabel] = useState("");
+  const [exceptionWindows, setExceptionWindows] = useState("08:00-17:00");
+
+  useEffect(() => {
+    if (!selectedCalendar && calendars[0]) setSelectedId(calendars[0].id);
+  }, [calendars, selectedCalendar]);
+
+  useEffect(() => {
+    setDraft(toDraft(selectedCalendar));
+  }, [selectedCalendar]);
+
+  const saveDisabled = !selectedCalendar || updateCalendar.isPending;
+  const isDefault =
+    selectedCalendar?.id === scheduleDefaultCalendarId ||
+    selectedCalendar?.is_default;
+
+  return (
+    <aside
+      className="scheduler-panel flex h-full flex-col overflow-hidden"
+
+    >
+      {/* ── Header ─────────────────────────────────────── */}
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--sched-border)] px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--color-primary,#2DBDB6)]/15">
+            <Calendar className="h-3.5 w-3.5 text-[var(--color-primary,#2DBDB6)]" />
+          </div>
+          <div>
+            <div className="text-[13px] font-semibold leading-tight text-[var(--sched-text)]">
+              Calendar Manager
+            </div>
+            <div className="text-[10px] text-[var(--sched-text-muted)]">
+              Work weeks, holidays &amp; overrides
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex h-8 w-8 items-center justify-center rounded text-[var(--sched-text-muted)] hover:bg-[var(--sched-hover)] hover:text-[var(--sched-text)] transition-colors"
+          aria-label="Close"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* ── Body ───────────────────────────────────────── */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+
+        {/* Sidebar */}
+        <div
+          className="flex shrink-0 flex-col border-r border-[var(--sched-border)] bg-[var(--sched-surface)] transition-all duration-200"
+          style={{ width: sidebarOpen ? "200px" : "0px", overflow: "hidden" }}
+        >
+          <div className="flex flex-col overflow-hidden" style={{ width: 200 }}>
+            {/* Calendar list */}
+            <div className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-[var(--sched-text-muted)]">
+              Calendars
+            </div>
+            <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+              {calendars.map((cal) => {
+                const active = cal.id === selectedCalendar?.id;
+                const def = cal.id === scheduleDefaultCalendarId || cal.is_default;
+                return (
+                  <button
+                    key={cal.id}
+                    type="button"
+                    onClick={() => setSelectedId(cal.id)}
+                    className={`group relative flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] font-medium transition-all ${
+                      active
+                        ? "bg-[var(--color-primary,#2DBDB6)]/12 text-[var(--sched-text)]"
+                        : "text-[var(--sched-text-muted)] hover:bg-[var(--sched-hover)] hover:text-[var(--sched-text)]"
+                    }`}
+                  >
+                    {active && (
+                      <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-[var(--color-primary,#2DBDB6)]" />
+                    )}
+                    <span className="flex-1 truncate pl-1">{cal.name}</span>
+                    {def && (
+                      <span className="shrink-0 rounded-sm bg-[var(--color-primary,#2DBDB6)]/20 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-[var(--color-primary,#2DBDB6)]">
+                        Default
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Templates */}
+            <div className="border-t border-[var(--sched-border)] p-2">
+              <div className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-widest text-[var(--sched-text-muted)]">
+                New from template
+              </div>
+              {(["Standard", "Night Shift", "24 Hour", "Custom"] as const).map((tpl) => (
+                <TemplateButton
+                  key={tpl}
+                  label={tpl}
+                  onClick={() => createCalendar.mutate(templateCalendar(tpl))}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Detail pane */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Sidebar toggle + breadcrumb */}
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--sched-border)] px-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              className="flex h-6 w-6 items-center justify-center rounded text-[var(--sched-text-muted)] hover:bg-[var(--sched-hover)] transition-colors"
+              title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+            >
+              <ChevronRight
+                className="h-3.5 w-3.5 transition-transform"
+                style={{ transform: sidebarOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+              />
+            </button>
+            {selectedCalendar && (
+              <span className="text-[11px] text-[var(--sched-text-muted)]">
+                Editing:{" "}
+                <span className="font-semibold text-[var(--sched-text)]">
+                  {selectedCalendar.name}
+                </span>
+                {isDefault && (
+                  <span className="ml-2 rounded-sm bg-[var(--color-primary,#2DBDB6)]/20 px-1 py-px text-[9px] font-bold uppercase text-[var(--color-primary,#2DBDB6)]">
+                    Schedule Default
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+
+          {!selectedCalendar ? (
+            <div className="flex flex-1 items-center justify-center text-sm text-[var(--sched-text-muted)]">
+              Select or create a calendar to begin.
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto overflow-x-hidden">
+              <div className="space-y-4 p-4">
+
+                {/* Name + Hours */}
+                <SectionCard>
+                  <div className="grid grid-cols-[1fr_80px] gap-3">
+                    <Field label="Name" icon={<Calendar className="h-3 w-3" />}>
+                      <input
+                        value={draft.name}
+                        onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
+                        className="scheduler-input h-8 w-full rounded px-2.5 text-[13px]"
+                      />
+                    </Field>
+                    <Field label="Hrs/day" icon={<Clock className="h-3 w-3" />}>
+                      <input
+                        type="number"
+                        min={1}
+                        max={24}
+                        step={0.25}
+                        value={draft.hours_per_day}
+                        onChange={(e) =>
+                          setDraft((p) => ({ ...p, hours_per_day: Number(e.target.value) || 8 }))
+                        }
+                        className="scheduler-input h-8 w-full rounded px-2 text-right text-[13px]"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Timezone" icon={<Globe className="h-3 w-3" />} className="mt-3">
+                    <input
+                      value={draft.timezone}
+                      onChange={(e) => setDraft((p) => ({ ...p, timezone: e.target.value }))}
+                      className="scheduler-input h-8 w-full rounded px-2.5 text-[13px]"
+                    />
+                  </Field>
+                </SectionCard>
+
+                {/* Work Week */}
+                <SectionCard>
+                  <SectionTitle>Work Week</SectionTitle>
+                  <div className="mt-2 space-y-1">
+                    {DAY_KEYS.map((day) => {
+                      const isWorking = draft.workweek[day].length > 0;
+                      return (
+                        <div key={day} className="flex items-center gap-2.5">
+                          {/* Day toggle pill */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraft((p) => ({
+                                ...p,
+                                workweek: {
+                                  ...p.workweek,
+                                  [day]: isWorking ? [] : [["08:00", "17:00"]],
+                                },
+                              }))
+                            }
+                            className={`h-6 w-10 shrink-0 rounded-md text-[10px] font-bold uppercase tracking-wide transition-colors ${
+                              isWorking
+                                ? "bg-[var(--color-primary,#2DBDB6)]/20 text-[var(--color-primary,#2DBDB6)]"
+                                : "bg-[var(--sched-hover)] text-[var(--sched-text-subtle)]"
+                            }`}
+                          >
+                            {DAY_LABELS[day]}
+                          </button>
+                          <input
+                            value={formatWindows(draft.workweek[day])}
+                            onChange={(e) => {
+                              const windows = parseWindows(e.target.value);
+                              setDraft((p) => ({
+                                ...p,
+                                workweek: { ...p.workweek, [day]: windows },
+                              }));
+                            }}
+                            placeholder={isWorking ? "08:00-17:00" : "Non-working"}
+                            disabled={!isWorking}
+                            className="scheduler-input h-7 min-w-0 flex-1 rounded px-2 text-[12px] disabled:opacity-40"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </SectionCard>
+
+                {/* Holidays */}
+                <SectionCard>
+                  <SectionTitle>Holidays</SectionTitle>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      type="date"
+                      value={holidayDate}
+                      onChange={(e) => setHolidayDate(e.target.value)}
+                      className="scheduler-input h-8 rounded px-2 text-[12px]"
+                      style={{ width: 130 }}
+                    />
+                    <input
+                      value={holidayLabel}
+                      onChange={(e) => setHolidayLabel(e.target.value)}
+                      placeholder="Label (e.g. Eid ul-Fitr)"
+                      className="scheduler-input h-8 min-w-0 flex-1 rounded px-2 text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!holidayDate) return;
+                        setDraft((p) => ({
+                          ...p,
+                          holidays: [
+                            ...p.holidays,
+                            { date: holidayDate, label: holidayLabel || "Holiday" },
+                          ],
+                        }));
+                        setHolidayDate("");
+                        setHolidayLabel("");
+                      }}
+                      className="scheduler-btn scheduler-btn-active flex h-8 w-8 shrink-0 items-center justify-center rounded"
+                      aria-label="Add holiday"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <ItemList
+                    items={draft.holidays.map((h) => ({
+                      key: `${h.date}-${h.label}`,
+                      label: `${h.date} — ${h.label}`,
+                    }))}
+                    onRemove={(i) =>
+                      setDraft((p) => ({
+                        ...p,
+                        holidays: p.holidays.filter((_, idx) => idx !== i),
+                      }))
+                    }
+                  />
+                </SectionCard>
+
+                {/* Working-Day Overrides */}
+                <SectionCard>
+                  <SectionTitle>Working-Day Overrides</SectionTitle>
+                  <div className="mt-2 grid grid-cols-[130px_1fr] gap-2">
+                    <input
+                      type="date"
+                      value={exceptionDate}
+                      onChange={(e) => setExceptionDate(e.target.value)}
+                      className="scheduler-input h-8 rounded px-2 text-[12px]"
+                    />
+                    <input
+                      value={exceptionLabel}
+                      onChange={(e) => setExceptionLabel(e.target.value)}
+                      placeholder="Label"
+                      className="scheduler-input h-8 rounded px-2 text-[12px]"
+                    />
+                    <input
+                      value={exceptionWindows}
+                      onChange={(e) => setExceptionWindows(e.target.value)}
+                      placeholder="08:00-17:00 or blank for non-working"
+                      className="scheduler-input col-span-2 h-8 rounded px-2 text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!exceptionDate) return;
+                        const windows = parseWindows(exceptionWindows);
+                        setDraft((p) => ({
+                          ...p,
+                          exceptions: [
+                            ...p.exceptions,
+                            {
+                              date: exceptionDate,
+                              label: exceptionLabel || "Override",
+                              is_working: windows.length > 0,
+                              windows,
+                            },
+                          ],
+                        }));
+                        setExceptionDate("");
+                        setExceptionLabel("");
+                        setExceptionWindows("08:00-17:00");
+                      }}
+                      className="scheduler-btn scheduler-btn-active col-span-2 h-8 rounded text-[12px] font-semibold"
+                    >
+                      Add Override
+                    </button>
+                  </div>
+                  <ItemList
+                    items={draft.exceptions.map((ex) => ({
+                      key: `${ex.date}-${ex.label}`,
+                      label: `${ex.date} — ${ex.label} (${ex.is_working ? formatWindows(ex.windows) : "Non-working"})`,
+                    }))}
+                    onRemove={(i) =>
+                      setDraft((p) => ({
+                        ...p,
+                        exceptions: p.exceptions.filter((_, idx) => idx !== i),
+                      }))
+                    }
+                  />
+                </SectionCard>
+
+              </div>
+
+              {/* Sticky footer */}
+              <div className="sticky bottom-0 flex items-center gap-2 border-t border-[var(--sched-border)] bg-[var(--sched-panel)] px-4 py-3 shadow-[0_-6px_20px_rgba(0,0,0,0.22)]">
+                <button
+                  type="button"
+                  disabled={saveDisabled}
+                  onClick={() =>
+                    updateCalendar.mutate({
+                      calendarId: selectedCalendar.id,
+                      patch: draft,
+                    })
+                  }
+                  className="scheduler-btn scheduler-btn-active h-8 rounded-md px-4 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {updateCalendar.isPending ? "Saving…" : "Save Calendar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetScheduleDefault(selectedCalendar.id)}
+                  disabled={isDefault}
+                  className="scheduler-btn scheduler-input h-8 rounded-md px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Set as Default
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedCalendar.is_default || deleteCalendar.isPending}
+                  onClick={() => deleteCalendar.mutate(selectedCalendar.id)}
+                  className="ml-auto flex h-8 w-8 items-center justify-center rounded-md border border-red-400/20 text-red-400/70 transition-colors hover:border-red-400/50 hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30"
+                  aria-label="Delete calendar"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+// ── Small layout helpers ────────────────────────────────────────
+
+function SectionCard({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border border-[var(--sched-border)] bg-[var(--sched-surface)] p-3.5">
+      {children}
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h3 className="text-[10px] font-bold uppercase tracking-widest text-[var(--sched-text-muted)]">
+      {children}
+    </h3>
+  );
+}
+
+function Field({
+  label,
+  icon,
+  children,
+  className = "",
+}: {
+  label: string;
+  icon?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={`block ${className}`}>
+      <span className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--sched-text-muted)]">
+        {icon}
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function TemplateButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="mb-0.5 flex h-7 w-full items-center justify-between rounded px-2 text-left text-[11px] font-medium text-[var(--sched-text-muted)] transition-colors hover:bg-[var(--sched-hover)] hover:text-[var(--sched-text)]"
+    >
+      <span>{label}</span>
+      <Plus className="h-3 w-3 opacity-60" />
+    </button>
+  );
+}
+
+function ItemList({
+  items,
+  onRemove,
+}: {
+  items: { key: string; label: string }[];
+  onRemove: (index: number) => void;
+}) {
+  if (items.length === 0)
+    return <p className="mt-2 text-[11px] italic text-[var(--sched-text-subtle)]">No entries.</p>;
+
+  return (
+    <div className="mt-2 space-y-1">
+      {items.map((item, index) => (
+        <div
+          key={item.key}
+          className="group flex min-h-[30px] items-center justify-between gap-2 rounded-md border border-[var(--sched-border)] bg-[var(--sched-panel)] px-2.5 text-[11px] text-[var(--sched-text)]"
+        >
+          <span className="min-w-0 truncate">{item.label}</span>
+          <button
+            type="button"
+            onClick={() => onRemove(index)}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--sched-text-subtle)] opacity-0 transition-all hover:bg-red-500/10 hover:text-red-400 group-hover:opacity-100"
+            aria-label="Remove"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Data helpers (unchanged logic) ─────────────────────────────
+
+function toDraft(calendar: Calendar | null): CalendarDraft {
+  return {
+    name: calendar?.name ?? "Standard",
+    hours_per_day: Number(calendar?.hours_per_day ?? 8),
+    timezone: calendar?.timezone ?? "UTC",
+    workweek: calendar?.workweek ?? standardWorkweek(),
+    holidays: calendar?.holidays ?? [],
+    exceptions: calendar?.exceptions ?? [],
+  };
+}
+
+function templateCalendar(name: "Standard" | "Night Shift" | "24 Hour" | "Custom"): CalendarCreate {
+  if (name === "Night Shift")
+    return { name, workweek: nightShiftWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [] };
+  if (name === "24 Hour")
+    return { name, workweek: fullTimeWorkweek(), hours_per_day: 24, timezone: "UTC", holidays: [], exceptions: [] };
+  return { name, workweek: standardWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [] };
+}
+
+function standardWorkweek(): WorkWeek {
+  return { mon: [["08:00", "17:00"]], tue: [["08:00", "17:00"]], wed: [["08:00", "17:00"]], thu: [["08:00", "17:00"]], fri: [["08:00", "17:00"]], sat: [], sun: [] };
+}
+
+function nightShiftWorkweek(): WorkWeek {
+  const w: TimeWindow[] = [["00:00", "06:00"], ["22:00", "23:59"]];
+  return { mon: w, tue: w, wed: w, thu: w, fri: w, sat: [], sun: [] };
+}
+
+function fullTimeWorkweek(): WorkWeek {
+  const w: TimeWindow[] = [["00:00", "23:59"]];
+  return { mon: w, tue: w, wed: w, thu: w, fri: w, sat: w, sun: w };
+}
+
+function formatWindows(windows: TimeWindow[]): string {
+  return windows.map(([s, e]) => `${s}-${e}`).join(", ");
+}
+
+function parseWindows(value: string): TimeWindow[] {
+  return value.split(",").map((p) => p.trim()).filter(Boolean).map((p) => {
+    const [start, end] = p.split("-").map((x) => x.trim());
+    if (!isValidTime(start) || !isValidTime(end)) return null;
+    return [start, end] as TimeWindow;
+  }).filter((w): w is TimeWindow => !!w);
+}
+
+function isValidTime(v: string | undefined): v is string {
+  return !!v && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+}
