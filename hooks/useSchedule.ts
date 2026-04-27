@@ -22,7 +22,7 @@ function applyPatchesToCache(
   queryClient: ReturnType<typeof useQueryClient>,
   projectId: string,
   scheduleId: string,
-  patches?: Partial<Task & { task_uid: string }>[]
+  patches?: (Partial<Task> & { task_uid: string })[]
 ) {
   if (!patches?.length) return;
   useTaskStore.getState().applyTaskPatches(patches);
@@ -65,11 +65,11 @@ export function useSchedule(projectId: string, scheduleId: string) {
 
 export function useUpdateSchedule(projectId: string, scheduleId: string) {
   const queryClient = useQueryClient();
-  const patchSchedule = useScheduleStore((state) => state.patchSchedule);
+  const patchSchedule = useScheduleStore((state) => state.updateSchedule);
 
   return useMutation({
     mutationFn: async (patch: Partial<Schedule>) => {
-      const response = await api.patch<Envelope<{ schedule: Schedule; patches?: Partial<Task & { task_uid: string }>[] }>>(
+      const response = await api.patch<Envelope<{ schedule: Schedule; patches?: (Partial<Task> & { task_uid: string })[] }>>(
         `/projects/${projectId}/schedules/${scheduleId}`,
         patch
       );

@@ -630,7 +630,7 @@ export function ImportExportControls({
                       </div>
                       <div
                         className="max-h-[380px] overflow-auto divide-y"
-                        style={{ divideColor: "var(--border-subtle)", background: "var(--bg-editor)" }}
+                        style={{ background: "var(--bg-editor)" }}
                       >
                         {IMPORT_FIELDS.map(([field, label]) => (
                           <div

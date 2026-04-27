@@ -13,7 +13,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Trash2, X, Calendar, Clock, Globe, ChevronRight } from "lucide-react";
+import { Plus, Trash2, X, Calendar as CalendarIcon, Clock, Globe, ChevronRight } from "lucide-react";
 import {
   useCreateCalendar,
   useDeleteCalendar,
@@ -97,7 +97,7 @@ export function CalendarManagerPanel({
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--sched-border)] px-4">
         <div className="flex items-center gap-2.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[var(--color-primary,#2DBDB6)]/15">
-            <Calendar className="h-3.5 w-3.5 text-[var(--color-primary,#2DBDB6)]" />
+            <CalendarIcon className="h-3.5 w-3.5 text-[var(--color-primary,#2DBDB6)]" />
           </div>
           <div>
             <div className="text-[13px] font-semibold leading-tight text-[var(--sched-text)]">
@@ -217,7 +217,7 @@ export function CalendarManagerPanel({
                 {/* Name + Hours */}
                 <SectionCard>
                   <div className="grid grid-cols-[1fr_80px] gap-3">
-                    <Field label="Name" icon={<Calendar className="h-3 w-3" />}>
+                    <Field label="Name" icon={<CalendarIcon className="h-3 w-3" />}>
                       <input
                         value={draft.name}
                         onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}

@@ -160,7 +160,7 @@ export function TaskDetailsPanel({
       const updates: Partial<TaskUpdate> = { constraint_type: type as Task["constraint_type"] };
       if (type === "ASAP" || type === "ALAP") updates.constraint_date = null;
       onUpdateTask(task.task_uid, updates);
-      setConstraintType(type);
+      setConstraintType(type as Task["constraint_type"]);
     },
     [task.task_uid, onUpdateTask]
   );

@@ -2158,7 +2158,7 @@ export function SchedulingWorkspace({
                   <button
                     type="button"
                     onClick={() => {
-                      saveBaselineMutation.mutate("Primary Baseline");
+                      saveBaselineMutation.mutate();
                       setMoreMenuOpen(false);
                     }}
                     disabled={

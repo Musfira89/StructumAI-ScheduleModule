@@ -14,7 +14,7 @@ interface Envelope<T> {
   message: string;
 }
 
-type TaskPatch = Partial<Task & { task_uid: string }>;
+type TaskPatch = Partial<Task> & { task_uid: string };
 
 function applyTaskPatches(
   queryClient: ReturnType<typeof useQueryClient>,
