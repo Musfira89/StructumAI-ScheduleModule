@@ -333,11 +333,22 @@ function resolveTaskCalendar(
   defaultCalendar: CalendarData,
   calendarsById?: Map<string, CalendarData> | Record<string, CalendarData>
 ): CalendarData {
-  if (!task.calendar_id || !calendarsById) return defaultCalendar;
-  if (calendarsById instanceof Map) {
-    return calendarsById.get(task.calendar_id) ?? defaultCalendar;
+  let cal = defaultCalendar;
+  if (task.calendar_id && calendarsById) {
+    if (calendarsById instanceof Map) {
+      cal = calendarsById.get(task.calendar_id) ?? defaultCalendar;
+    } else {
+      cal = calendarsById[task.calendar_id] ?? defaultCalendar;
+    }
   }
-  return calendarsById[task.calendar_id] ?? defaultCalendar;
+
+  // Per-task weekend work override: if the task allows weekends
+  // but the resolved calendar doesn't, produce an overridden copy
+  if (task.weekend_work_override && !cal.allow_weekend_work) {
+    return { ...cal, allow_weekend_work: true };
+  }
+
+  return cal;
 }
 
 // ── Constraint enforcement ────────────────────────────────────

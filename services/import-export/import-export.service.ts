@@ -23,7 +23,7 @@ import {
 } from "./file-format";
 import type { Dependency, LagUnit, LinkType, Task, TaskUpdate } from "@/types";
 
-type ExportFormat = "csv" | "xlsx" | "json";
+type ExportFormat = "csv" | "xlsx" | "json" | "pdf";
 
 export interface ImportPreviewResult {
   job: ImportJob;
@@ -411,6 +411,16 @@ export async function exportSchedule(input: {
     }
     return row;
   });
+
+  // PDF is handled separately in the controller (it streams the PDF
+  // bytes back to the browser directly so users get a regular file
+  // download instead of a presigned S3 link). Anyone calling this
+  // service with format="pdf" is a programming error.
+  if (input.format === "pdf") {
+    throw new Error(
+      "PDF export goes through importExportController.export directly, not exportSchedule()."
+    );
+  }
 
   let body: Buffer;
   let extension: string;

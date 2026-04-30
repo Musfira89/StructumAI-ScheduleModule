@@ -48,6 +48,7 @@ export interface Calendar {
   exceptions: CalendarException[];
   hours_per_day: number;
   timezone: string;
+  allow_weekend_work: boolean;
   archived_at: string | null;
   created_at: string;
   updated_at: string;
@@ -57,6 +58,7 @@ export type CalendarCreate = Pick<Calendar, "name" | "workweek" | "hours_per_day
   is_default?: boolean;
   holidays?: Holiday[];
   exceptions?: CalendarException[];
+  allow_weekend_work?: boolean;
 };
 
 export type CalendarUpdate = Partial<CalendarCreate>;
@@ -148,6 +150,8 @@ export interface Task {
   responsible_company: string | null;
   is_long_lead: boolean;
   is_permit_inspection: boolean;
+  /** When true, this task treats weekends as working days regardless of calendar setting */
+  weekend_work_override: boolean;
 
   archived_at: string | null;
   created_at: string;
@@ -174,6 +178,7 @@ export type TaskCreate = Pick<Task, "name"> & {
   responsible_company?: string | null;
   is_long_lead?: boolean;
   is_permit_inspection?: boolean;
+  weekend_work_override?: boolean;
   /** Optional: insert after this task_uid for sort_order placement */
   insert_after?: string | null;
 };
@@ -206,6 +211,7 @@ export type TaskUpdate = Partial<
     | "responsible_company"
     | "is_long_lead"
     | "is_permit_inspection"
+    | "weekend_work_override"
   >
 >;
 
@@ -333,6 +339,8 @@ export interface SavedView {
   sort_by: { field: string; direction: "asc" | "desc" } | null;
   group_by: string | null;
   timescale: TimescaleLevel;
+  /** When set, only these tasks appear in the view (manual selection). */
+  task_uids: string[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -342,6 +350,7 @@ export type SavedViewCreate = Pick<
   "name" | "columns" | "filters" | "sort_by" | "group_by" | "timescale"
 > & {
   is_default?: boolean;
+  task_uids?: string[] | null;
 };
 
 export type SavedViewUpdate = Partial<SavedViewCreate>;
@@ -385,4 +394,73 @@ export interface ScheduleBaselineTask {
 export interface BaselineSnapshot {
   baseline: ScheduleBaseline;
   tasks: ScheduleBaselineTask[];
+}
+
+// ── Schedule Templates ────────────────────────────────────────
+
+/** A task blueprint stored inside a template (no schedule_id, no computed fields) */
+export interface TemplateBlueprintTask {
+  /** Temporary ID used within the template for parent/dependency references */
+  ref_id: string;
+  parent_ref_id: string | null;
+  outline_level: number;
+  sort_order: number;
+  name: string;
+  duration_minutes: number;
+  is_milestone: boolean;
+  constraint_type: ConstraintType;
+  notes: string | null;
+  // Construction fields
+  area: string | null;
+  trade: string | null;
+  zone: string | null;
+  building: string | null;
+  level_floor: string | null;
+  work_package: string | null;
+  responsible_company: string | null;
+  is_long_lead: boolean;
+  is_permit_inspection: boolean;
+}
+
+/** A dependency blueprint stored inside a template */
+export interface TemplateBlueprintDependency {
+  predecessor_ref_id: string;
+  successor_ref_id: string;
+  link_type: LinkType;
+  lag_value: number;
+  lag_unit: LagUnit;
+}
+
+/** The full template record */
+export interface ScheduleTemplate {
+  id: string;
+  tenant_id: string;
+  name: string;
+  description: string;
+  category: string;
+  /** Whether this is a built-in system template (cannot be deleted by user) */
+  is_builtin: boolean;
+  task_count: number;
+  dependency_count: number;
+  tasks: TemplateBlueprintTask[];
+  dependencies: TemplateBlueprintDependency[];
+  /** Calendar settings from the source schedule */
+  calendar: {
+    workweek: WorkWeek;
+    holidays: Holiday[];
+    hours_per_day: number;
+  } | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ScheduleTemplateCreate = Pick<
+  ScheduleTemplate,
+  "name" | "description" | "category"
+>;
+
+export type ScheduleTemplateApply = {
+  name: string;
+  project_start_date: string;
+  timezone?: string;
 }

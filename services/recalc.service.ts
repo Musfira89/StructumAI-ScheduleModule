@@ -207,5 +207,6 @@ function toCalendarData(calendar: Calendar): CalendarData {
     exceptions: calendar.exceptions,
     hours_per_day: Number(calendar.hours_per_day),
     timezone: calendar.timezone,
+    allow_weekend_work: calendar.allow_weekend_work ?? false,
   };
 }

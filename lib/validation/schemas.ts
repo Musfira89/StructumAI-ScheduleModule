@@ -53,6 +53,7 @@ export const createCalendarSchema = z.object({
   exceptions: z.array(calendarException).optional().default([]),
   hours_per_day: z.number().positive().max(24).optional().default(8),
   timezone: z.string().min(1).optional().default("UTC"),
+  allow_weekend_work: z.boolean().optional().default(false),
 });
 
 export const updateCalendarSchema = createCalendarSchema.partial();
@@ -101,6 +102,7 @@ export const createTaskSchema = z.object({
   responsible_company: optionalText,
   is_long_lead: z.boolean().optional().default(false),
   is_permit_inspection: z.boolean().optional().default(false),
+  weekend_work_override: z.boolean().optional().default(false),
   insert_after: uuid.optional().nullable(), // for sort_order placement
 });
 
@@ -130,6 +132,7 @@ export const updateTaskSchema = z.object({
   responsible_company: optionalText,
   is_long_lead: z.boolean().optional(),
   is_permit_inspection: z.boolean().optional(),
+  weekend_work_override: z.boolean().optional(),
 });
 
 // Predecessor string pattern: "12FS+3d" or "12" or "18SS" or "22FF-2d"
@@ -205,9 +208,25 @@ export const createViewSchema = z.object({
   }).optional().nullable(),
   group_by: z.string().optional().nullable(),
   timescale: timescale.optional().default("week"),
+  task_uids: z.array(z.string()).optional().nullable(),
 });
 
 export const updateViewSchema = createViewSchema.partial();
+
+// ── Templates ─────────────────────────────────────────────────
+
+export const createTemplateSchema = z.object({
+  schedule_id: uuid,
+  name: z.string().min(1).max(255),
+  description: z.string().max(2000).optional().default(""),
+  category: z.string().min(1).max(100).optional().default("Custom"),
+});
+
+export const applyTemplateSchema = z.object({
+  name: z.string().min(1).max(255),
+  project_start_date: isoDate,
+  timezone: z.string().min(1).optional().default("UTC"),
+});
 
 // ── Query params ───────────────────────────────────────────────
 

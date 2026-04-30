@@ -120,18 +120,36 @@ export function GanttTimescaleHeader({
               borderRight: "1px solid var(--grid-border-subtle)",
             }}
           >
-            <span
-              className="truncate px-0.5"
-              style={{
-                fontSize: 10,
-                fontWeight: 500,
-                color: tick.isWeekend
-                  ? "var(--text-disabled)"
-                  : "var(--text-secondary)",
-              }}
-            >
-              {tick.label}
-            </span>
+            {tick.label.includes("\n") ? (
+              <span
+                className="flex flex-col items-center leading-none"
+                style={{
+                  color: tick.isWeekend
+                    ? "var(--text-disabled)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <span style={{ fontSize: 8, fontWeight: 600, opacity: 0.7 }}>
+                  {tick.label.split("\n")[0]}
+                </span>
+                <span style={{ fontSize: 10, fontWeight: 500 }}>
+                  {tick.label.split("\n")[1]}
+                </span>
+              </span>
+            ) : (
+              <span
+                className="truncate px-0.5"
+                style={{
+                  fontSize: 10,
+                  fontWeight: 500,
+                  color: tick.isWeekend
+                    ? "var(--text-disabled)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                {tick.label}
+              </span>
+            )}
           </div>
         ))}
       </div>

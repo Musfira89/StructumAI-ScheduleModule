@@ -46,6 +46,7 @@ interface CalendarDraft {
   name: string;
   hours_per_day: number;
   timezone: string;
+  allow_weekend_work: boolean;
   workweek: WorkWeek;
   holidays: Holiday[];
   exceptions: CalendarException[];
@@ -250,12 +251,13 @@ export function CalendarManagerPanel({
                 {/* Work Week */}
                 <SectionCard>
                   <SectionTitle>Work Week</SectionTitle>
+
+                  {/* ── Weekdays Mon–Fri ── */}
                   <div className="mt-2 space-y-1">
-                    {DAY_KEYS.map((day) => {
+                    {(["mon","tue","wed","thu","fri"] as const).map((day) => {
                       const isWorking = draft.workweek[day].length > 0;
                       return (
                         <div key={day} className="flex items-center gap-2.5">
-                          {/* Day toggle pill */}
                           <button
                             type="button"
                             onClick={() =>
@@ -291,6 +293,90 @@ export function CalendarManagerPanel({
                         </div>
                       );
                     })}
+                  </div>
+
+                  {/* ── Weekend days — independent toggles ── */}
+                  <div className="mt-3 pt-3 border-t border-[var(--sched-border)]">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--sched-text-muted)]">
+                        Weekend Days
+                      </span>
+                      <span className="text-[10px] text-[var(--sched-text-subtle)]">
+                        Enable independently
+                      </span>
+                    </div>
+
+                    {/* Saturday */}
+                    {(["sat","sun"] as const).map((day) => {
+                      const isWorking = draft.workweek[day].length > 0;
+                      const defaultHours = formatWindows(draft.workweek.mon) || "08:00-17:00";
+                      return (
+                        <div key={day} className="flex items-center gap-2.5 mb-1.5">
+                          {/* Label + toggle */}
+                          <div className="flex h-7 w-[104px] shrink-0 items-center gap-2 rounded-md px-2"
+                            style={{
+                              background: isWorking ? "rgba(45,189,182,0.10)" : "var(--sched-hover)",
+                              border: `1px solid ${isWorking ? "rgba(45,189,182,0.30)" : "var(--sched-border)"}`,
+                            }}
+                          >
+                            <span className={`text-[11px] font-bold uppercase tracking-wide ${
+                              isWorking ? "text-[var(--color-primary,#2DBDB6)]" : "text-[var(--sched-text-subtle)]"
+                            }`}>
+                              {day === "sat" ? "Saturday" : "Sunday"}
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isWorking}
+                              onClick={() =>
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: {
+                                    ...p.workweek,
+                                    [day]: isWorking ? [] : parseWindows(defaultHours),
+                                  },
+                                  allow_weekend_work:
+                                    day === "sat"
+                                      ? !isWorking || p.workweek.sun.length > 0
+                                      : p.workweek.sat.length > 0 || !isWorking,
+                                }))
+                              }
+                              className={`relative ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                                isWorking ? "bg-[var(--color-primary,#2DBDB6)]" : "bg-[var(--sched-border)]"
+                              }`}
+                            >
+                              <span className={`inline-block h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                                isWorking ? "translate-x-[14px]" : "translate-x-[2px]"
+                              }`} />
+                            </button>
+                          </div>
+
+                          {/* Hours input — only visible when enabled */}
+                          {isWorking ? (
+                            <input
+                              value={formatWindows(draft.workweek[day])}
+                              onChange={(e) => {
+                                const windows = parseWindows(e.target.value);
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: { ...p.workweek, [day]: windows },
+                                }));
+                              }}
+                              placeholder="08:00-17:00"
+                              className="scheduler-input h-7 min-w-0 flex-1 rounded px-2 text-[12px]"
+                            />
+                          ) : (
+                            <span className="text-[11px] text-[var(--sched-text-subtle)] italic">
+                              Non-working — toggle to enable
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <p className="mt-1.5 text-[10px] text-[var(--sched-text-subtle)]">
+                      Tip: enable only Saturday, only Sunday, or both — independently. Individual tasks can still override this via the &quot;Work on Weekends&quot; flag.
+                    </p>
                   </div>
                 </SectionCard>
 
@@ -542,6 +628,7 @@ function toDraft(calendar: Calendar | null): CalendarDraft {
     name: calendar?.name ?? "Standard",
     hours_per_day: Number(calendar?.hours_per_day ?? 8),
     timezone: calendar?.timezone ?? "UTC",
+    allow_weekend_work: calendar?.allow_weekend_work ?? false,
     workweek: calendar?.workweek ?? standardWorkweek(),
     holidays: calendar?.holidays ?? [],
     exceptions: calendar?.exceptions ?? [],
@@ -550,10 +637,10 @@ function toDraft(calendar: Calendar | null): CalendarDraft {
 
 function templateCalendar(name: "Standard" | "Night Shift" | "24 Hour" | "Custom"): CalendarCreate {
   if (name === "Night Shift")
-    return { name, workweek: nightShiftWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [] };
+    return { name, workweek: nightShiftWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [], allow_weekend_work: false };
   if (name === "24 Hour")
-    return { name, workweek: fullTimeWorkweek(), hours_per_day: 24, timezone: "UTC", holidays: [], exceptions: [] };
-  return { name, workweek: standardWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [] };
+    return { name, workweek: fullTimeWorkweek(), hours_per_day: 24, timezone: "UTC", holidays: [], exceptions: [], allow_weekend_work: true };
+  return { name, workweek: standardWorkweek(), hours_per_day: 8, timezone: "UTC", holidays: [], exceptions: [], allow_weekend_work: false };
 }
 
 function standardWorkweek(): WorkWeek {

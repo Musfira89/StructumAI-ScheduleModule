@@ -26,15 +26,41 @@ export const schedulesRepository = {
     scheduleId: string
   ): Promise<Schedule | null> {
     const data = await readData();
-    return (
-      data.schedules.find(
-        (schedule) =>
-          schedule.id === scheduleId &&
-          schedule.tenant_id === tenantId &&
-          schedule.project_id === projectId &&
-          !schedule.archived_at
-      ) ?? null
+    const found = data.schedules.find(
+      (schedule) =>
+        schedule.id === scheduleId &&
+        schedule.tenant_id === tenantId &&
+        schedule.project_id === projectId &&
+        !schedule.archived_at
     );
+    if (!found) {
+      // Diagnostic: if a lookup misses, log exactly which dimension
+      // failed to match. This turns "schedule 404" into something a
+      // developer can debug from production logs alone instead of
+      // having to reproduce it.
+      const candidate = data.schedules.find((s) => s.id === scheduleId);
+      if (!candidate) {
+        console.warn(
+          `[schedules] not found: id=${scheduleId} (no schedule with this id in store)`
+        );
+      } else {
+        const reasons: string[] = [];
+        if (candidate.tenant_id !== tenantId) {
+          reasons.push(`tenant_id mismatch (have=${candidate.tenant_id}, want=${tenantId})`);
+        }
+        if (candidate.project_id !== projectId) {
+          reasons.push(`project_id mismatch (have=${candidate.project_id}, want=${projectId})`);
+        }
+        if (candidate.archived_at) {
+          reasons.push(`archived at ${candidate.archived_at}`);
+        }
+        console.warn(
+          `[schedules] not found: id=${scheduleId} → ${reasons.join("; ") || "unknown reason"}`
+        );
+      }
+      return null;
+    }
+    return found;
   },
 
   async create(tenantId: string, projectId: string, input: ScheduleCreate): Promise<Schedule> {

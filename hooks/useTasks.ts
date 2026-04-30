@@ -205,7 +205,10 @@ export function useUpdatePredecessors(projectId: string, scheduleId: string) {
       taskUid: string;
       predecessors: string;
     }) => {
-      const response = await api.post<
+      // The API route at .../tasks/[taskUid]/predecessors only exposes
+      // PATCH. Calling POST hit Next.js's default 405/404 handler and
+      // surfaced as "Failed to update predecessors" in the UI.
+      const response = await api.patch<
         Envelope<{ patches?: TaskPatch[]; dependencies: Dependency[] }>
       >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}/predecessors`, {
         predecessors,

@@ -24,7 +24,12 @@ import { Toaster } from "sonner";
 //                   sees cached data — no flash of the loading spinner.
 // ──────────────────────────────────────────────────────────────────────
 
-const CACHE_KEY = "structum-query-cache-v3";
+// IMPORTANT: bump this version any time the persistence shape, the
+// retry/dehydration policy, or the API response envelope changes.
+// Old browsers will silently drop the stale entry and refetch — this
+// is the single most reliable way to clear bad cached state across
+// every user after a deploy without nuking the entire origin.
+const CACHE_KEY = "structum-query-cache-v4";
 const TTL_MS = 30 * 60 * 1000;
 
 function createClient() {
@@ -36,7 +41,16 @@ function createClient() {
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
         refetchOnMount: false,
-        retry: 1,
+        // 4xx errors are intentional — the resource isn't there. Retrying
+        // just amplifies the failure and floods the console. Only retry
+        // network/5xx errors, and only once.
+        retry: (failureCount, error: any) => {
+          const status = error?.response?.status;
+          if (typeof status === "number" && status >= 400 && status < 500) {
+            return false;
+          }
+          return failureCount < 1;
+        },
       },
       mutations: {
         retry: 0,
@@ -76,12 +90,17 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 
   // Persist the cache to sessionStorage whenever it changes, debounced so
   // bursts of mutations don't thrash JSON.stringify on a large cache.
+  // Only `success` queries are persisted — we never want to revive a
+  // failed 404 query from disk on the next visit.
   useEffect(() => {
     const persist = () => {
       try {
+        const dehydrated = dehydrate(client, {
+          shouldDehydrateQuery: (query) => query.state.status === "success",
+        });
         sessionStorage.setItem(
           CACHE_KEY,
-          JSON.stringify({ timestamp: Date.now(), state: dehydrate(client) })
+          JSON.stringify({ timestamp: Date.now(), state: dehydrated })
         );
       } catch {
         // Quota exceeded or storage disabled — fail silently; in-memory

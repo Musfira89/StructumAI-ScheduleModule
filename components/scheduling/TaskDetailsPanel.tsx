@@ -387,6 +387,45 @@ export function TaskDetailsPanel({
             {task.total_float_min !== null &&
               readonlyField("Total Float", formatDuration(task.total_float_min ?? 0, hoursPerDay))}
 
+            {/* Weekend override toggle — only for normal/milestone tasks, not summary */}
+            {!task.is_summary && (
+              <div className="grid grid-cols-[110px_1fr] items-center gap-2 py-2">
+                <span className="text-[11px] font-medium" style={{ color: "var(--text-tertiary, #71717A)" }}>
+                  Work on Weekends
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={task.weekend_work_override ?? false}
+                    onClick={() =>
+                      onUpdateTask(task.task_uid, {
+                        weekend_work_override: !(task.weekend_work_override ?? false),
+                      })
+                    }
+                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                    style={{
+                      background: task.weekend_work_override
+                        ? "var(--brand-teal, #2DBDB6)"
+                        : "var(--border-default, #3F3F46)",
+                    }}
+                  >
+                    <span
+                      className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform"
+                      style={{
+                        transform: task.weekend_work_override
+                          ? "translateX(18px)"
+                          : "translateX(2px)",
+                      }}
+                    />
+                  </button>
+                  <span className="text-[11px]" style={{ color: "var(--text-tertiary, #71717A)" }}>
+                    {task.weekend_work_override ? "Enabled for this task" : "Follow calendar"}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Notes — textarea grows naturally; outer div scrolls */}
             <div className="pt-2">
               <span

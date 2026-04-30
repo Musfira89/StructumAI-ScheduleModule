@@ -68,6 +68,7 @@ export const calendarsRepository = {
         exceptions: input.exceptions ?? [],
         hours_per_day: input.hours_per_day ?? 8,
         timezone: input.timezone ?? "UTC",
+        allow_weekend_work: input.allow_weekend_work ?? false,
         archived_at: null,
         created_at: now,
         updated_at: now,
@@ -103,6 +104,7 @@ export const calendarsRepository = {
       if (patch.exceptions !== undefined) calendar.exceptions = patch.exceptions;
       if (patch.hours_per_day !== undefined) calendar.hours_per_day = patch.hours_per_day;
       if (patch.timezone !== undefined) calendar.timezone = patch.timezone;
+      if (patch.allow_weekend_work !== undefined) calendar.allow_weekend_work = patch.allow_weekend_work;
       calendar.updated_at = now;
       return calendar;
     });

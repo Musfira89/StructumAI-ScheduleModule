@@ -9,6 +9,7 @@ import type {
   Schedule,
   ScheduleBaseline,
   ScheduleBaselineTask,
+  ScheduleTemplate,
   Task,
   WorkWeek,
 } from "@/types";
@@ -24,6 +25,7 @@ export interface SchedulerData {
   baselines: ScheduleBaseline[];
   baselineTasks: ScheduleBaselineTask[];
   importJobs: ImportJob[];
+  templates: ScheduleTemplate[];
 }
 
 export const DEFAULT_TENANT_ID =
@@ -38,31 +40,70 @@ let writeQueue = Promise.resolve();
 export async function readData(): Promise<SchedulerData> {
   await ensureDataFile();
   const raw = await fs.readFile(STORAGE_FILE, "utf8");
+
+  // Empty file → seed once. (Truly empty, not corrupt.)
   if (!raw.trim()) {
     const seeded = createSeedData();
     await writeRaw(seeded);
     return seeded;
   }
-  let parsed: SchedulerData;
+
+  let obj: any;
   try {
-    const obj = JSON.parse(raw);
-    // Validate that it has the expected shape; if missing tasks array, re-seed
-    if (!obj.tasks || !Array.isArray(obj.tasks)) {
-      const seeded = createSeedData();
-      await writeRaw(seeded);
-      return seeded;
+    obj = JSON.parse(raw);
+  } catch (err) {
+    // The file is corrupt. Do NOT silently overwrite user data with the
+    // seed — that's how schedules disappear under the user's feet. Stash
+    // the bad copy as a `.corrupt-<timestamp>.json` sibling and re-seed
+    // so the API stays usable, but recovery is possible.
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = path.join(STORAGE_DIR, `scheduler.corrupt-${stamp}.json`);
+    try {
+      await fs.writeFile(backup, raw, "utf8");
+      console.error(
+        `[hooks/readData] Corrupt data file. Backup written to ${backup}.`,
+        err
+      );
+    } catch (backupErr) {
+      console.error("[hooks/readData] Failed to write corruption backup", backupErr);
     }
-    parsed = obj as SchedulerData;
-    // Ensure all arrays exist (backwards compat)
-    parsed.baselines = parsed.baselines ?? [];
-    parsed.baselineTasks = parsed.baselineTasks ?? [];
-    parsed.importJobs = parsed.importJobs ?? [];
-    parsed.savedViews = parsed.savedViews ?? [];
-  } catch {
     const seeded = createSeedData();
     await writeRaw(seeded);
     return seeded;
   }
+
+  // Existing file but missing the tasks array entirely → treat the same
+  // way as corrupt. Anything else (empty arrays, missing optional arrays)
+  // is fine and we patch in defaults below.
+  if (!obj || typeof obj !== "object" || !Array.isArray(obj.tasks)) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = path.join(STORAGE_DIR, `scheduler.invalid-${stamp}.json`);
+    try {
+      await fs.writeFile(backup, raw, "utf8");
+      console.error(
+        `[hooks/readData] Data file missing required "tasks" array. Backup at ${backup}.`
+      );
+    } catch (backupErr) {
+      console.error("[hooks/readData] Failed to write invalid-shape backup", backupErr);
+    }
+    const seeded = createSeedData();
+    await writeRaw(seeded);
+    return seeded;
+  }
+
+  const parsed = obj as SchedulerData;
+  // Ensure all optional arrays exist (backwards compat — these are safe
+  // defaults, no user data is being discarded).
+  parsed.projects = parsed.projects ?? [];
+  parsed.schedules = parsed.schedules ?? [];
+  parsed.dependencies = parsed.dependencies ?? [];
+  parsed.calendars = parsed.calendars ?? [];
+  parsed.savedViews = parsed.savedViews ?? [];
+  parsed.baselines = parsed.baselines ?? [];
+  parsed.baselineTasks = parsed.baselineTasks ?? [];
+  parsed.importJobs = parsed.importJobs ?? [];
+  parsed.templates = parsed.templates ?? [];
+
   const normalized = normalizeTenantIds(parsed);
   if (normalized !== parsed) {
     await writeRaw(normalized);
@@ -451,5 +492,6 @@ function createSeedData(): SchedulerData {
     baselines: [],
     baselineTasks: [],
     importJobs: [],
+    templates: [],
   };
 }

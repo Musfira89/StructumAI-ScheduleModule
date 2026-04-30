@@ -63,6 +63,7 @@ const FIELD_ALIASES: Record<ImportField, string[]> = {
   responsible_company: ["responsible company", "responsible_company", "company"],
   is_long_lead: ["long lead", "long-lead", "is_long_lead"],
   is_permit_inspection: ["permit/inspection", "permit inspection", "inspection", "is_permit_inspection"],
+  weekend_work_override: ["weekend work", "weekend_work_override", "weekend override"],
 };
 
 const EXPORT_LABELS: Record<string, string> = {
@@ -92,6 +93,7 @@ const EXPORT_LABELS: Record<string, string> = {
   responsible_company: "Responsible Company",
   is_long_lead: "Long Lead",
   is_permit_inspection: "Permit/Inspection",
+  weekend_work_override: "Weekend Work",
   outline_level: "Outline Level",
   is_milestone: "Milestone",
 };

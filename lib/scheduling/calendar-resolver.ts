@@ -14,6 +14,8 @@ export interface CalendarData {
   exceptions: CalendarException[];
   hours_per_day: number;
   timezone: string;
+  /** When true, sat/sun are treated as working days using the Monday pattern */
+  allow_weekend_work?: boolean;
 }
 
 const DAY_KEYS: (keyof WorkWeek)[] = [
@@ -63,7 +65,15 @@ export function getWorkingWindows(
   // 3. Fall back to workweek pattern
   const dayOfWeek = date.getDay(); // 0=Sun, 6=Sat
   const dayKey = DAY_KEYS[dayOfWeek];
-  return calendar.workweek[dayKey] ?? [];
+  const windows = calendar.workweek[dayKey] ?? [];
+
+  // If weekend day has no windows but allow_weekend_work is on,
+  // fall back to Monday's pattern
+  if (windows.length === 0 && (dayOfWeek === 0 || dayOfWeek === 6) && calendar.allow_weekend_work) {
+    return calendar.workweek.mon ?? [];
+  }
+
+  return windows;
 }
 
 /**

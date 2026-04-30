@@ -35,7 +35,8 @@ export type ColumnField =
   | "work_package"
   | "responsible_company"
   | "is_long_lead"
-  | "is_permit_inspection";
+  | "is_permit_inspection"
+  | "weekend_work_override";
 
 export type EditorType = "text" | "number" | "duration" | "date" | "predecessors" | "percent" | "boolean";
 
@@ -323,6 +324,15 @@ export const GRID_COLUMNS: ColumnDef[] = [
     label: "Permit/Inspect",
     width: 116,
     minWidth: 96,
+    align: "center",
+    editable: true,
+    editor: "boolean",
+  },
+  {
+    field: "weekend_work_override",
+    label: "Weekend Work",
+    width: 110,
+    minWidth: 90,
     align: "center",
     editable: true,
     editor: "boolean",

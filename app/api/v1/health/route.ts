@@ -1,35 +1,28 @@
 // ═══════════════════════════════════════════════════════════════
 // ROUTE: /api/v1/health
-// Quick DB connectivity + schedule existence check
+//
+// Connectivity check + schedule existence. The rest of the API reads
+// from the JSON store (readData), so this endpoint MUST read from the
+// same source — otherwise the homepage redirect can hand back a
+// schedule URL that the JSON store has never heard of and we get
+// 404 storms on /tasks and /dependencies.
 // ═══════════════════════════════════════════════════════════════
 
-import pool from "@/db";
+import { readData } from "@/hooks";
 
 export async function GET() {
   try {
-    // Test DB connectivity
-    const { rows } = await pool.query("SELECT 1 AS ok");
-    if (!rows[0]?.ok) {
-      return Response.json({ status: "error", message: "DB query failed" }, { status: 500 });
-    }
-
-    // Check if tables exist
-    const { rows: tables } = await pool.query(`
-      SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name IN ('schedules', 'tasks', 'dependencies', 'calendars')
-      ORDER BY table_name
-    `);
-
-    // Check if any schedules exist
-    const { rows: schedules } = await pool.query(
-      `SELECT id, project_id, name FROM schedules WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 5`
-    );
+    const data = await readData();
+    const schedules = (data.schedules ?? [])
+      .filter((schedule) => !schedule.archived_at)
+      .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
+      .slice(0, 5);
 
     return Response.json({
       status: "ok",
-      db: "connected",
-      tables: tables.map((t: any) => t.table_name),
-      schedules: schedules.map((s: any) => ({
+      db: "json",
+      tables: ["schedules", "tasks", "dependencies", "calendars"],
+      schedules: schedules.map((s) => ({
         id: s.id,
         project_id: s.project_id,
         name: s.name,

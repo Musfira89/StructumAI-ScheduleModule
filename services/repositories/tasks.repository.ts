@@ -92,6 +92,7 @@ export const tasksRepository = {
         responsible_company: input.responsible_company ?? null,
         is_long_lead: Boolean(input.is_long_lead),
         is_permit_inspection: Boolean(input.is_permit_inspection),
+        weekend_work_override: Boolean(input.weekend_work_override),
         archived_at: null,
         created_at: now,
         updated_at: now,
@@ -137,6 +138,7 @@ export const tasksRepository = {
       );
       assign("is_long_lead", patch.is_long_lead);
       assign("is_permit_inspection", patch.is_permit_inspection);
+      assign("weekend_work_override", patch.weekend_work_override);
 
       if (patch.custom_fields !== undefined) {
         task.custom_fields = patch.custom_fields ?? {};

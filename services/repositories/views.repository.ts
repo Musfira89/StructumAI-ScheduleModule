@@ -33,6 +33,7 @@ export const viewsRepository = {
         sort_by: input.sort_by ?? null,
         group_by: input.group_by ?? null,
         timescale: input.timescale ?? "week",
+        task_uids: input.task_uids ?? null,
         created_at: now,
         updated_at: now,
       };
@@ -52,6 +53,7 @@ export const viewsRepository = {
       if (patch.sort_by !== undefined) view.sort_by = patch.sort_by ?? null;
       if (patch.group_by !== undefined) view.group_by = patch.group_by ?? null;
       if (patch.timescale !== undefined) view.timescale = patch.timescale;
+      if (patch.task_uids !== undefined) view.task_uids = patch.task_uids ?? null;
       view.updated_at = nowIso();
       return view;
     });

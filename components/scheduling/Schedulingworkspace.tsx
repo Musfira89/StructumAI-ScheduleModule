@@ -67,6 +67,7 @@ import {
 } from "@/hooks/useDependencyMutations";
 import { useCalendars } from "@/hooks/useCalendar";
 import { useBaseline, useSaveBaseline } from "@/hooks/useBaseline";
+import { useSaveAsTemplate } from "@/hooks/useTemplates";
 import {
   useCreateSavedView,
   useDeleteSavedView,
@@ -228,6 +229,8 @@ function getSortValue(task: Task, field: ColumnField): number | string {
       return task.is_long_lead ? 1 : 0;
     case "is_permit_inspection":
       return task.is_permit_inspection ? 1 : 0;
+    case "weekend_work_override":
+      return task.weekend_work_override ? 1 : 0;
     default:
       return task.sort_order;
   }
@@ -538,6 +541,7 @@ export function SchedulingWorkspace({
   const calendarsQuery = useCalendars(projectId);
   const baselineQuery = useBaseline(projectId, scheduleId);
   const saveBaselineMutation = useSaveBaseline(projectId, scheduleId);
+  const saveAsTemplateMutation = useSaveAsTemplate(projectId);
   const savedViewsQuery = useSavedViews(projectId, scheduleId);
   const createSavedViewMutation = useCreateSavedView(projectId, scheduleId);
   const deleteSavedViewMutation = useDeleteSavedView(projectId, scheduleId);
@@ -548,9 +552,19 @@ export function SchedulingWorkspace({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [customViewName, setCustomViewName] = useState("");
+  const [saveViewMode, setSaveViewMode] = useState<"all" | "selected">("all");
+  const [parentChildPrompt, setParentChildPrompt] = useState<{
+    parentUids: string[];
+    allSelected: string[];
+    onResult: (uids: string[]) => void;
+  } | null>(null);
   const [showBaseline, setShowBaseline] = useState(false);
   const [activeSidePanel, setActiveSidePanel] = useState<SidePanelTab>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState("");
+  const [templateDesc, setTemplateDesc] = useState("");
+  const [templateCategory, setTemplateCategory] = useState("Custom");
   const [flagsMenuOpen, setFlagsMenuOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<{
     task: Task;
@@ -618,6 +632,7 @@ export function SchedulingWorkspace({
   const activeView =
     activeSavedView ?? activeBuiltInView ?? getBuiltInView("primary");
   const activeViewFilters = activeView?.filters ?? [];
+  const activeViewTaskUids = (activeSavedView as SavedView | undefined)?.task_uids ?? null;
   const activeGroupBy = activeView?.group_by;
   const isSaving =
     updateTaskMutation.isPending ||
@@ -952,9 +967,16 @@ export function SchedulingWorkspace({
       return true;
     };
 
+    // Manual task selection set (from saved view with task_uids)
+    const taskUidSet = activeViewTaskUids
+      ? new Set(activeViewTaskUids)
+      : null;
+
     const result: FlatRow[] = [];
     for (const task of sorted) {
       if (!isVisible(task)) continue;
+      // If view has manual task selection, only show those tasks
+      if (taskUidSet && !taskUidSet.has(task.task_uid)) continue;
       if (
         showCriticalOnly &&
         !task.is_critical &&
@@ -962,7 +984,7 @@ export function SchedulingWorkspace({
       ) {
         continue;
       }
-      if (!passesFiltersOrHasMatchingDescendant(task)) {
+      if (!taskUidSet && !passesFiltersOrHasMatchingDescendant(task)) {
         continue;
       }
       result.push({
@@ -1021,6 +1043,7 @@ export function SchedulingWorkspace({
     searchQuery,
     filters,
     activeViewFilters,
+    activeViewTaskUids,
     activeGroupBy,
     baselineTaskMap,
   ]);
@@ -1264,6 +1287,7 @@ export function SchedulingWorkspace({
           break;
         case "is_long_lead":
         case "is_permit_inspection":
+        case "weekend_work_override":
           updateTaskMutation.mutate({
             taskUid,
             patch: { [field]: parseBooleanEdit(rawValue) } as TaskUpdate,
@@ -1765,17 +1789,81 @@ export function SchedulingWorkspace({
         handleDeleteSelectedTask();
         return;
       }
+      // ── Row navigation (MS-Project-style) ─────────────────────
+      // Up/Down move the selected row, Home/End jump to ends,
+      // PageUp/PageDown move ten rows at a time, Left/Right collapse
+      // or expand the current row (or jump to parent / first child),
+      // and Space toggles expand/collapse on a summary.
+      const moveTo = (idx: number) => {
+        const clamped = Math.max(0, Math.min(flatRows.length - 1, idx));
+        const target = flatRows[clamped];
+        if (!target) return;
+        selectTask(target.task.task_uid);
+        virtualizer.scrollToIndex(clamped, { align: "auto" });
+      };
+
       if (e.key === "ArrowDown" && flatRows.length > 0) {
         e.preventDefault();
-        const nextIdx =
-          selectedIdx < 0 ? 0 : Math.min(flatRows.length - 1, selectedIdx + 1);
-        selectTask(flatRows[nextIdx].task.task_uid);
-        virtualizer.scrollToIndex(nextIdx, { align: "auto" });
+        moveTo(selectedIdx < 0 ? 0 : selectedIdx + 1);
       } else if (e.key === "ArrowUp" && flatRows.length > 0) {
         e.preventDefault();
-        const prevIdx = selectedIdx < 0 ? 0 : Math.max(0, selectedIdx - 1);
-        selectTask(flatRows[prevIdx].task.task_uid);
-        virtualizer.scrollToIndex(prevIdx, { align: "auto" });
+        moveTo(selectedIdx < 0 ? 0 : selectedIdx - 1);
+      } else if (e.key === "Home" && flatRows.length > 0) {
+        e.preventDefault();
+        moveTo(0);
+      } else if (e.key === "End" && flatRows.length > 0) {
+        e.preventDefault();
+        moveTo(flatRows.length - 1);
+      } else if (e.key === "PageDown" && flatRows.length > 0) {
+        e.preventDefault();
+        moveTo((selectedIdx < 0 ? 0 : selectedIdx) + 10);
+      } else if (e.key === "PageUp" && flatRows.length > 0) {
+        e.preventDefault();
+        moveTo((selectedIdx < 0 ? 0 : selectedIdx) - 10);
+      } else if (e.key === "ArrowRight" && selectedTaskUid) {
+        // On a summary: expand if collapsed, else move to first child.
+        // On a leaf: ignore.
+        const row = flatRows[selectedIdx];
+        if (row?.hasChildren) {
+          e.preventDefault();
+          if (collapsedTasks.has(selectedTaskUid)) {
+            toggleExpand(selectedTaskUid);
+          } else {
+            // Find the first child (next row whose parent is this task).
+            const first = tasks
+              .filter(
+                (t) => t.parent_id === selectedTaskUid && !t.archived_at
+              )
+              .sort((a, b) => a.sort_order - b.sort_order)[0];
+            if (first) {
+              const childIdx = flatRows.findIndex(
+                (r) => r.task.task_uid === first.task_uid
+              );
+              if (childIdx >= 0) moveTo(childIdx);
+            }
+          }
+        }
+      } else if (e.key === "ArrowLeft" && selectedTaskUid) {
+        // On an expanded summary: collapse it.
+        // Otherwise: move selection up to the parent row.
+        const row = flatRows[selectedIdx];
+        if (row?.hasChildren && !collapsedTasks.has(selectedTaskUid)) {
+          e.preventDefault();
+          toggleExpand(selectedTaskUid);
+        } else if (row?.task.parent_id) {
+          e.preventDefault();
+          const parentIdx = flatRows.findIndex(
+            (r) => r.task.task_uid === row.task.parent_id
+          );
+          if (parentIdx >= 0) moveTo(parentIdx);
+        }
+      } else if (
+        e.key === " " &&
+        selectedTaskUid &&
+        flatRows[selectedIdx]?.hasChildren
+      ) {
+        e.preventDefault();
+        toggleExpand(selectedTaskUid);
       } else if (e.key === "Enter" && selectedTaskUid) {
         e.preventDefault();
         setEditing({ taskUid: selectedTaskUid, field: "name" });
@@ -1796,6 +1884,9 @@ export function SchedulingWorkspace({
     selectTask,
     handleDeleteSelectedTask,
     handleIndentOutdent,
+    collapsedTasks,
+    toggleExpand,
+    tasks,
   ]);
 
   // ── Dep panel data ─────────────────────────────────────────
@@ -1890,36 +1981,103 @@ export function SchedulingWorkspace({
     [updateTaskMutation, closeRowMenu]
   );
 
+  /** Collect all descendant task_uids of a given parent. */
+  const getDescendantUids = useCallback(
+    (parentUid: string): string[] => {
+      const result: string[] = [];
+      const stack = [parentUid];
+      while (stack.length) {
+        const uid = stack.pop()!;
+        for (const t of tasks) {
+          if (t.parent_id === uid) {
+            result.push(t.task_uid);
+            stack.push(t.task_uid);
+          }
+        }
+      }
+      return result;
+    },
+    [tasks]
+  );
+
+  const commitSaveView = useCallback(
+    (taskUids: string[] | null) => {
+      const name = customViewName.trim();
+      createSavedViewMutation.mutate({
+        name,
+        columns: visibleColumns.map((column) => ({
+          field: column.field,
+          width: columnWidths[column.field] ?? column.width,
+          visible: true,
+        })),
+        filters: [...activeViewFilters, ...manualFiltersToViewFilters(filters)],
+        sort_by: sortState,
+        group_by: activeGroupBy,
+        timescale,
+        task_uids: taskUids,
+      });
+      setCustomViewName("");
+      setSaveViewOpen(false);
+      setSaveViewMode("all");
+    },
+    [
+      customViewName,
+      createSavedViewMutation,
+      visibleColumns,
+      columnWidths,
+      activeViewFilters,
+      filters,
+      sortState,
+      activeGroupBy,
+      timescale,
+    ]
+  );
+
   const saveCurrentView = useCallback(() => {
     const name = customViewName.trim();
     if (!name) {
       toast.warning("Name the view before saving");
       return;
     }
-    createSavedViewMutation.mutate({
-      name,
-      columns: visibleColumns.map((column) => ({
-        field: column.field,
-        width: columnWidths[column.field] ?? column.width,
-        visible: true,
-      })),
-      filters: [...activeViewFilters, ...manualFiltersToViewFilters(filters)],
-      sort_by: sortState,
-      group_by: activeGroupBy,
-      timescale,
-    });
-    setCustomViewName("");
-    setSaveViewOpen(false);
+
+    if (saveViewMode === "selected") {
+      // Use checked tasks from the checkbox column
+      if (selectedTaskUids.length === 0) {
+        toast.warning("Select tasks using checkboxes first");
+        return;
+      }
+
+      // Check if any selected task is a parent (has children)
+      const parentUids = selectedTaskUids.filter((uid) => {
+        return tasks.some((t) => t.parent_id === uid);
+      });
+
+      if (parentUids.length > 0) {
+        // Show the parent-child dialog
+        setParentChildPrompt({
+          parentUids,
+          allSelected: [...selectedTaskUids],
+          onResult: (finalUids) => {
+            commitSaveView(finalUids);
+            setParentChildPrompt(null);
+          },
+        });
+        return;
+      }
+
+      // No parents — save directly with selected UIDs
+      commitSaveView([...selectedTaskUids]);
+      return;
+    }
+
+    // "all" mode — standard filter-based view, no task_uids
+    commitSaveView(null);
   }, [
     customViewName,
-    createSavedViewMutation,
-    visibleColumns,
-    columnWidths,
-    activeViewFilters,
-    filters,
-    sortState,
-    activeGroupBy,
-    timescale,
+    saveViewMode,
+    selectedTaskUids,
+    tasks,
+    commitSaveView,
   ]);
 
   const handleTaskDetailsUpdate = useCallback(
@@ -2179,6 +2337,21 @@ export function SchedulingWorkspace({
                   >
                     {showBaseline ? "Hide Baseline" : "Show Baseline"}
                   </button>
+                  <div style={{ height: 1, background: "var(--border-subtle)", margin: "4px 0" }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setTemplateName("");
+                      setTemplateDesc("");
+                      setTemplateCategory("Custom");
+                      setSaveTemplateOpen(true);
+                    }}
+                    disabled={tasks.length === 0}
+                    className="scheduler-menu-item"
+                  >
+                    Save as Template
+                  </button>
                 </div>
               )}
             </div>
@@ -2230,7 +2403,7 @@ export function SchedulingWorkspace({
                     <optgroup label="Saved views">
                       {savedViews.map((view) => (
                         <option key={view.id} value={`saved:${view.id}`}>
-                          {view.name}
+                          {view.name}{view.task_uids ? " (selected)" : ""}
                         </option>
                       ))}
                     </optgroup>
@@ -2294,6 +2467,8 @@ export function SchedulingWorkspace({
                 visibleColumns={visibleColumns}
                 visibleTaskUids={flatRows.map((row) => row.task.task_uid)}
                 selectedTaskUid={selectedTaskUid}
+                checkedTaskUids={selectedTaskUids}
+                showCriticalPath={showCriticalPath}
                 hoursPerDay={hoursPerDay}
               />
 
@@ -2305,11 +2480,29 @@ export function SchedulingWorkspace({
                     value={customViewName}
                     onChange={(e) => setCustomViewName(e.target.value)}
                     placeholder="View name"
-                    className="scheduler-input h-8 w-[156px] rounded-md px-2 text-xs"
+                    className="scheduler-input h-8 w-[140px] rounded-md px-2 text-xs"
                   />
+                  {/* Mode toggle: All tasks vs Selected tasks */}
+                  <select
+                    value={saveViewMode}
+                    onChange={(e) =>
+                      setSaveViewMode(e.target.value as "all" | "selected")
+                    }
+                    className="scheduler-select h-8 rounded-md px-1.5 text-[11px] font-semibold"
+                    title="Choose which tasks to include in this view"
+                  >
+                    <option value="all">All Tasks</option>
+                    <option value="selected">
+                      Checked ({selectedTaskUids.length})
+                    </option>
+                  </select>
                   <button
                     type="button"
                     onClick={saveCurrentView}
+                    disabled={
+                      saveViewMode === "selected" &&
+                      selectedTaskUids.length === 0
+                    }
                     className="scheduler-toolbar-btn scheduler-toolbar-btn-compact scheduler-btn-active"
                   >
                     Save
@@ -2319,6 +2512,7 @@ export function SchedulingWorkspace({
                     onClick={() => {
                       setSaveViewOpen(false);
                       setCustomViewName("");
+                      setSaveViewMode("all");
                     }}
                     className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
                   >
@@ -3071,6 +3265,221 @@ export function SchedulingWorkspace({
           onCancel={() => setConfirmDialog(null)}
           onConfirm={confirmDeletion}
         />
+      )}
+
+      {/* ── Save as Template dialog ──────────────────────────── */}
+      {saveTemplateOpen && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="scheduler-panel w-full max-w-md rounded-xl border border-[var(--sched-border-strong)] shadow-[var(--sched-shadow)]">
+            {/* Header */}
+            <div className="border-b border-[var(--sched-border)] px-5 py-4">
+              <div className="text-base font-semibold text-[var(--sched-text)]">
+                Save as Template
+              </div>
+              <div className="mt-1 text-sm text-[var(--sched-text-muted)]">
+                Save this schedule as a reusable template for future projects.
+              </div>
+            </div>
+
+            {/* Form */}
+            <div className="flex flex-col gap-4 px-5 py-4">
+              {/* Template Name */}
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[var(--sched-text-muted)]">
+                  Template Name <span className="text-red-400">*</span>
+                </span>
+                <input
+                  type="text"
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                  placeholder="e.g. Commercial Office Build"
+                  maxLength={255}
+                  autoFocus
+                  className="scheduler-input h-9 rounded-md px-3 text-sm"
+                />
+              </label>
+
+              {/* Category */}
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[var(--sched-text-muted)]">
+                  Category
+                </span>
+                <select
+                  value={templateCategory}
+                  onChange={(e) => setTemplateCategory(e.target.value)}
+                  className="scheduler-select h-9 rounded-md px-2 text-sm font-semibold"
+                >
+                  <option value="Commercial">Commercial</option>
+                  <option value="Residential">Residential</option>
+                  <option value="Renovation">Renovation</option>
+                  <option value="Infrastructure">Infrastructure</option>
+                  <option value="Industrial">Industrial</option>
+                  <option value="Interior">Interior</option>
+                  <option value="Custom">Custom</option>
+                </select>
+              </label>
+
+              {/* Description */}
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[var(--sched-text-muted)]">
+                  Description
+                </span>
+                <textarea
+                  value={templateDesc}
+                  onChange={(e) => setTemplateDesc(e.target.value)}
+                  placeholder="Brief description of this template..."
+                  maxLength={2000}
+                  rows={3}
+                  className="scheduler-input resize-none rounded-md px-3 py-2 text-sm"
+                />
+              </label>
+
+              {/* Task count hint */}
+              <div
+                className="flex items-center gap-2 rounded-md px-3 py-2 text-xs"
+                style={{
+                  background: "rgba(45, 189, 182, 0.08)",
+                  border: "1px solid rgba(45, 189, 182, 0.18)",
+                  color: "var(--sched-text-muted)",
+                }}
+              >
+                <CalendarDays className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--brand-teal, #2dbdb6)" }} />
+                <span>
+                  This template will include <strong className="text-[var(--sched-text)]">{tasks.length}</strong> task{tasks.length !== 1 ? "s" : ""} and <strong className="text-[var(--sched-text)]">{dependencies.length}</strong> dependenc{dependencies.length !== 1 ? "ies" : "y"}.
+                </span>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--sched-border)] px-5 py-4">
+              <button
+                type="button"
+                onClick={() => setSaveTemplateOpen(false)}
+                className="scheduler-toolbar-btn h-9 px-4"
+                disabled={saveAsTemplateMutation.isPending}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!templateName.trim()) {
+                    toast.error("Template name is required");
+                    return;
+                  }
+                  saveAsTemplateMutation.mutate(
+                    {
+                      schedule_id: scheduleId,
+                      name: templateName.trim(),
+                      description: templateDesc.trim(),
+                      category: templateCategory,
+                    },
+                    {
+                      onSuccess: () => setSaveTemplateOpen(false),
+                    }
+                  );
+                }}
+                disabled={!templateName.trim() || saveAsTemplateMutation.isPending}
+                className="scheduler-toolbar-btn h-9 px-4"
+                style={{
+                  background: "var(--brand-teal, #2dbdb6)",
+                  color: "#fff",
+                  border: "1px solid rgba(45, 189, 182, 0.4)",
+                  opacity: !templateName.trim() ? 0.5 : 1,
+                }}
+              >
+                {saveAsTemplateMutation.isPending ? "Saving..." : "Save Template"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Parent-child inclusion dialog ──────────────────── */}
+      {parentChildPrompt && (
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="scheduler-panel w-full max-w-md rounded-xl border border-[var(--sched-border-strong)] shadow-[var(--sched-shadow)]">
+            <div className="border-b border-[var(--sched-border)] px-5 py-4">
+              <div className="text-base font-semibold text-[var(--sched-text)]">
+                Include Child Tasks?
+              </div>
+              <div className="mt-1 text-sm text-[var(--sched-text-muted)]">
+                {parentChildPrompt.parentUids.length === 1
+                  ? "You selected a parent task that has children."
+                  : `You selected ${parentChildPrompt.parentUids.length} parent tasks that have children.`}
+                {" "}Would you like to include their child tasks in this view?
+              </div>
+            </div>
+
+            <div className="px-5 py-3">
+              <div
+                className="rounded-md px-3 py-2 text-xs"
+                style={{
+                  background: "rgba(45, 189, 182, 0.08)",
+                  border: "1px solid rgba(45, 189, 182, 0.18)",
+                  color: "var(--sched-text-muted)",
+                }}
+              >
+                {parentChildPrompt.parentUids.map((uid) => {
+                  const t = taskMap.get(uid);
+                  const childCount = getDescendantUids(uid).length;
+                  return (
+                    <div key={uid} className="py-0.5">
+                      <span className="font-semibold text-[var(--sched-text)]">
+                        {t?.name ?? uid.slice(0, 8)}
+                      </span>
+                      {" — "}{childCount} child{childCount !== 1 ? "ren" : ""}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--sched-border)] px-5 py-4">
+              <button
+                type="button"
+                onClick={() => setParentChildPrompt(null)}
+                className="scheduler-toolbar-btn h-9 px-4"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  // Save WITHOUT children — just the selected UIDs
+                  parentChildPrompt.onResult([...parentChildPrompt.allSelected]);
+                }}
+                className="scheduler-toolbar-btn h-9 px-4"
+                style={{
+                  border: "1px solid var(--sched-border-strong)",
+                }}
+              >
+                Parents Only
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  // Save WITH children — expand all parent UIDs
+                  const expanded = new Set(parentChildPrompt.allSelected);
+                  for (const pUid of parentChildPrompt.parentUids) {
+                    for (const childUid of getDescendantUids(pUid)) {
+                      expanded.add(childUid);
+                    }
+                  }
+                  parentChildPrompt.onResult(Array.from(expanded));
+                }}
+                className="scheduler-toolbar-btn h-9 px-4"
+                style={{
+                  background: "var(--brand-teal, #2dbdb6)",
+                  color: "#fff",
+                  border: "1px solid rgba(45, 189, 182, 0.4)",
+                }}
+              >
+                Include Children
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

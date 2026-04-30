@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Download,
   FileSpreadsheet,
+  GitFork,
   Loader2,
   Upload,
   X,
@@ -14,6 +15,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import api from "@/lib/api-client";
+import { useTaskStore } from "@/lib/stores/task-store";
 import type { ColumnDef } from "./grid/columns";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
@@ -59,7 +61,13 @@ interface Props {
   scheduleId: string;
   visibleColumns: ColumnDef[];
   visibleTaskUids: string[];
+  /** The single, currently-active row (used for "Selected task" scope). */
   selectedTaskUid?: string | null;
+  /** All checkbox-checked rows (used for "Checked tasks" scope). */
+  checkedTaskUids?: string[];
+  /** Whether the user has the Critical Path toggle on. The PDF only
+   * paints critical bars red when this is true — matching the screen. */
+  showCriticalPath?: boolean;
   hoursPerDay: number;
 }
 
@@ -88,6 +96,7 @@ const IMPORT_FIELDS = [
   ["responsible_company", "Responsible Company"],
   ["is_long_lead", "Long Lead"],
   ["is_permit_inspection", "Permit / Inspection"],
+  ["weekend_work_override", "Weekend Work"],
 ] as const;
 
 /* ─── Step config ────────────────────────────────────────────────────────── */
@@ -103,6 +112,8 @@ export function ImportExportControls({
   visibleColumns,
   visibleTaskUids,
   selectedTaskUid,
+  checkedTaskUids = [],
+  showCriticalPath = false,
   hoursPerDay,
 }: Props) {
   const qc = useQueryClient();
@@ -113,12 +124,46 @@ export function ImportExportControls({
   const [busy, setBusy] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  const [exportFormat, setExportFormat] = useState<"csv" | "xlsx" | "json">("xlsx");
-  const [exportScope, setExportScope] = useState<"visible" | "selected">("visible");
+  const [exportFormat, setExportFormat] = useState<
+    "csv" | "xlsx" | "json" | "pdf"
+  >("xlsx");
+  const [exportScope, setExportScope] = useState<
+    "visible" | "selected" | "checked"
+  >("visible");
   const [exporting, setExporting] = useState(false);
   const [lastExportUrl, setLastExportUrl] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // We pull tasks from the store rather than threading them through
+  // props because the export control sits inside a deeply-nested
+  // toolbar — the store is the source of truth for the current
+  // schedule's hierarchy and is already populated by useTasks.
+  const tasks = useTaskStore((s) => s.tasks);
+
+  // ── Selected-parent confirmation ──
+  // When the user picks "Selected task" scope on a row that has
+  // children, we open this dialog to ask whether the export should
+  // include the descendants. `pendingChildrenExport` doubles as a
+  // flag (truthy → dialog open) and a snapshot (the parent name and
+  // computed UID lists for the two choices).
+  const [pendingChildrenExport, setPendingChildrenExport] =
+    useState<{ parentName: string; selfOnly: string[]; withChildren: string[] } | null>(null);
+
+  /** Collect the task and every descendant in a stable order. */
+  function collectTaskAndDescendants(rootUid: string): string[] {
+    const acc: string[] = [];
+    const visit = (uid: string) => {
+      acc.push(uid);
+      for (const child of tasks) {
+        if (child.parent_id === uid && !child.archived_at) {
+          visit(child.task_uid);
+        }
+      }
+    };
+    visit(rootUid);
+    return acc;
+  }
 
   const importStep: Step = preview
     ? preview.errors.length > 0
@@ -211,33 +256,113 @@ export function ImportExportControls({
     return res.data.data;
   }
 
-  /* ── API: export ── */
-  async function runExport() {
+  /* ── API: export ──
+     • PDF is streamed as binary and saved straight to the user's PC —
+       no S3 hop, no presigned URL.
+     • Other formats use the existing upload-and-return-URL flow because
+       they're commonly re-shared. */
+  async function performExport(taskUids: string[]) {
     setExporting(true);
     setLastExportUrl(null);
     setExportMenuOpen(false);
-    toast.loading("Preparing your report... Please wait a few seconds while your export file is ready.", { id: "export-loading", duration: Infinity });
+    toast.loading(
+      exportFormat === "pdf"
+        ? "Generating PDF… this can take a few seconds for large schedules."
+        : "Preparing your export…",
+      { id: "export-loading", duration: Infinity }
+    );
     try {
-      const taskUids =
-        exportScope === "selected" && selectedTaskUid ? [selectedTaskUid] : visibleTaskUids;
-      const res = await api.post<ApiEnvelope<ExportResult>>(
-        `/projects/${projectId}/schedules/${scheduleId}/export`,
-        { format: exportFormat, columns: visibleColumnFields, task_uids: taskUids, hours_per_day: hoursPerDay },
-        { timeout: 120000 }
-      );
-      const url = res.data.data.download_url;
-      setLastExportUrl(url);
-      openDownload(url, `schedule-report.${exportFormat}`);
-      toast.dismiss("export-loading");
-      toast.success(`${res.data.data.rows} rows exported.`, {
-        action: { label: "Download", onClick: () => openDownload(url, `schedule-report.${exportFormat}`) },
-      });
+      if (exportFormat === "pdf") {
+        const res = await api.post<Blob>(
+          `/projects/${projectId}/schedules/${scheduleId}/export`,
+          {
+            format: "pdf",
+            columns: visibleColumnFields,
+            task_uids: taskUids,
+            hours_per_day: hoursPerDay,
+            // Tell the server whether the user has the on-screen
+            // Critical Path overlay turned on. If not, the PDF should
+            // colour every bar teal — even bars that are technically
+            // critical — so the report mirrors what the user sees.
+            show_critical_path: showCriticalPath,
+          },
+          { timeout: 180000, responseType: "blob" }
+        );
+        // Pull the filename out of the response if the server set one,
+        // otherwise fall back to a sensible default.
+        const disposition = (res.headers as any)?.["content-disposition"] as
+          | string
+          | undefined;
+        const filenameMatch =
+          disposition && /filename="?([^"]+)"?/i.exec(disposition);
+        const filename = filenameMatch?.[1] ?? "schedule-report.pdf";
+
+        const blob = new Blob([res.data], { type: "application/pdf" });
+        const objectUrl = URL.createObjectURL(blob);
+        try {
+          openDownload(objectUrl, filename);
+        } finally {
+          // Revoke after a tick so the browser has a chance to start
+          // the download before we drop the URL.
+          setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        }
+        toast.dismiss("export-loading");
+        toast.success("PDF downloaded.");
+      } else {
+        const res = await api.post<ApiEnvelope<ExportResult>>(
+          `/projects/${projectId}/schedules/${scheduleId}/export`,
+          {
+            format: exportFormat,
+            columns: visibleColumnFields,
+            task_uids: taskUids,
+            hours_per_day: hoursPerDay,
+          },
+          { timeout: 180000 }
+        );
+        const url = res.data.data.download_url;
+        setLastExportUrl(url);
+        openDownload(url, `schedule-report.${exportFormat}`);
+        toast.dismiss("export-loading");
+        toast.success(`${res.data.data.rows} rows exported.`, {
+          action: {
+            label: "Download",
+            onClick: () => openDownload(url, `schedule-report.${exportFormat}`),
+          },
+        });
+      }
     } catch (err) {
       toast.dismiss("export-loading");
       toast.error((err as any)?.response?.data?.message ?? "Failed to export.");
     } finally {
       setExporting(false);
     }
+  }
+
+  async function runExport() {
+    // "Checked" scope — explicit user multi-select via checkboxes wins.
+    if (exportScope === "checked" && checkedTaskUids.length > 0) {
+      return performExport(checkedTaskUids);
+    }
+
+    // "Selected task" scope on a parent row → ask whether to include
+    // children. Matches the way most schedule tools handle parent
+    // exports — intent isn't obvious from the click alone.
+    if (exportScope === "selected" && selectedTaskUid) {
+      const parent = tasks.find((t) => t.task_uid === selectedTaskUid);
+      const withChildren = collectTaskAndDescendants(selectedTaskUid);
+      if (parent && withChildren.length > 1) {
+        setExportMenuOpen(false);
+        setPendingChildrenExport({
+          parentName: parent.name,
+          selfOnly: [selectedTaskUid],
+          withChildren,
+        });
+        return;
+      }
+      return performExport([selectedTaskUid]);
+    }
+
+    return performExport(visibleTaskUids);
   }
 
   function resetWizard() {
@@ -268,6 +393,106 @@ export function ImportExportControls({
   ──────────────────────────────────────────────────────────────────────── */
   return (
     <div className="flex items-center gap-1.5">
+
+      {/* ── Children-confirm dialog ──
+          Appears when the user picks "Selected task" scope on a parent
+          row. Two clear choices: just this row, or this row + every
+          descendant. */}
+      {pendingChildrenExport && (
+        <div
+          className="fixed inset-0 z-[10001] flex items-center justify-center p-4"
+          style={{ background: "rgba(10, 14, 18, 0.78)", backdropFilter: "blur(4px)" }}
+          onClick={() => setPendingChildrenExport(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl p-6"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 24px 64px rgba(0,0,0,0.55)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3 mb-4">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-lg flex-shrink-0"
+                style={{
+                  background: "rgba(45,189,182,0.12)",
+                  border: "1px solid rgba(45,189,182,0.20)",
+                }}
+              >
+                <GitFork className="h-5 w-5" style={{ color: "var(--brand-teal)" }} />
+              </div>
+              <div className="min-w-0">
+                <div
+                  className="text-sm font-semibold"
+                  style={{ color: "var(--text-bright)" }}
+                >
+                  Include child tasks?
+                </div>
+                <div
+                  className="text-xs mt-0.5 truncate"
+                  style={{ color: "var(--text-tertiary)" }}
+                  title={pendingChildrenExport.parentName}
+                >
+                  &ldquo;{pendingChildrenExport.parentName}&rdquo; has{" "}
+                  {pendingChildrenExport.withChildren.length - 1} child
+                  {pendingChildrenExport.withChildren.length - 1 === 1 ? "" : "ren"}
+                </div>
+              </div>
+            </div>
+            <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>
+              You selected a parent task. Export only this row, or include
+              every task underneath it as well?
+            </p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setPendingChildrenExport(null)}
+                className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
+                style={{
+                  background: "transparent",
+                  color: "var(--text-tertiary)",
+                  border: "1px solid var(--border-subtle)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const uids = pendingChildrenExport.selfOnly;
+                  setPendingChildrenExport(null);
+                  performExport(uids);
+                }}
+                className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
+                style={{
+                  background: "var(--bg-input)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
+                }}
+              >
+                Just this task
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const uids = pendingChildrenExport.withChildren;
+                  setPendingChildrenExport(null);
+                  performExport(uids);
+                }}
+                className="h-9 px-4 rounded-lg text-sm font-semibold transition-all"
+                style={{
+                  background: "var(--brand-teal)",
+                  color: "#0A1A1A",
+                }}
+              >
+                Include children
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Import button ── */}
       <button
@@ -307,23 +532,36 @@ export function ImportExportControls({
           >
             <div className="scheduler-menu-section">
               <div className="scheduler-menu-label">Format</div>
-              <div className="flex gap-1.5">
-                {(["xlsx", "csv", "json"] as const).map((fmt) => (
+              <div className="flex flex-wrap gap-1.5">
+                {(["xlsx", "csv", "json", "pdf"] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
                     onClick={() => setExportFormat(fmt)}
                     className={`scheduler-menu-chip ${exportFormat === fmt ? "is-active" : ""}`}
                   >
-                    {fmt === "xlsx" ? "Excel" : fmt.toUpperCase()}
+                    {fmt === "xlsx"
+                      ? "Excel"
+                      : fmt === "pdf"
+                      ? "PDF"
+                      : fmt.toUpperCase()}
                   </button>
                 ))}
               </div>
+              {exportFormat === "pdf" && (
+                <p
+                  className="mt-2 text-[11px] leading-snug"
+                  style={{ color: "var(--text-tertiary)" }}
+                >
+                  Vector PDF with task list and Gantt chart side-by-side,
+                  paginated for large schedules. Text stays selectable.
+                </p>
+              )}
             </div>
 
             <div className="scheduler-menu-section">
               <div className="scheduler-menu-label">Scope</div>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={() => setExportScope("visible")}
@@ -339,6 +577,24 @@ export function ImportExportControls({
                 >
                   Selected task
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setExportScope("checked")}
+                  disabled={checkedTaskUids.length === 0}
+                  className={`scheduler-menu-chip ${exportScope === "checked" ? "is-active" : ""}`}
+                  title={
+                    checkedTaskUids.length === 0
+                      ? "Tick the checkbox on rows to enable this"
+                      : `Export the ${checkedTaskUids.length} checked task${
+                          checkedTaskUids.length === 1 ? "" : "s"
+                        }`
+                  }
+                >
+                  Checked
+                  {checkedTaskUids.length > 0
+                    ? ` (${checkedTaskUids.length})`
+                    : ""}
+                </button>
               </div>
             </div>
 
@@ -352,7 +608,9 @@ export function ImportExportControls({
                 ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 : <Download className="h-3.5 w-3.5" />
               }
-              Export {exportFormat === "xlsx" ? "Excel" : exportFormat.toUpperCase()}
+              Export {exportFormat === "xlsx"
+                ? "Excel"
+                : exportFormat.toUpperCase()}
             </button>
 
             {lastExportUrl && (

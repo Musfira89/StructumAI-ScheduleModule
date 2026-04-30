@@ -4,8 +4,11 @@
 // SCHEDULE PAGE — /schedule/[projectId]/[scheduleId]
 // ═══════════════════════════════════════════════════════════════
 
-import { use } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { FolderKanban, LayoutList, Loader2 } from "lucide-react";
 import { useSchedule } from "@/hooks/useSchedule";
 import { useTasks, useDependencies } from "@/hooks/useTasks";
@@ -16,14 +19,29 @@ interface PageProps {
   params: Promise<{ projectId: string; scheduleId: string }>;
 }
 
+function isNotFoundError(err: unknown): boolean {
+  return (err as { response?: { status?: number } } | null | undefined)
+    ?.response?.status === 404;
+}
+
 export default function SchedulePage({ params }: PageProps) {
   const { projectId, scheduleId } = use(params);
+  const router         = useRouter();
+  const queryClient    = useQueryClient();
   const scheduleQuery  = useSchedule(projectId, scheduleId);
   const tasksQuery     = useTasks(projectId, scheduleId);
   const depsQuery      = useDependencies(projectId, scheduleId);
   const calendarsQuery = useCalendars(projectId);
 
+  // Hydration guard — same reasoning as the list page. Until the cache
+  // has had a chance to hydrate from sessionStorage, behave as though we
+  // are still loading so the SSR'd HTML and the first client render are
+  // identical.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   const isLoading =
+    !mounted                 ||
     scheduleQuery.isLoading  ||
     tasksQuery.isLoading     ||
     depsQuery.isLoading      ||
@@ -35,12 +53,45 @@ export default function SchedulePage({ params }: PageProps) {
     depsQuery.error      ||
     calendarsQuery.error;
 
-  if (isLoading) {
+  // If the schedule itself 404s (deleted, stale URL, JSON store reset),
+  // evict every cached query for that schedule so the failed entries
+  // don't get persisted to sessionStorage — otherwise the next load
+  // would replay the same 404s. Then bounce to the schedule list with
+  // a toast. The `redirected` ref makes this idempotent across the
+  // multiple renders that React commits during the redirect.
+  const scheduleNotFound = isNotFoundError(scheduleQuery.error);
+  const redirected = useRef(false);
+  useEffect(() => {
+    if (!scheduleNotFound || redirected.current) return;
+    redirected.current = true;
+    // Drop every cached query keyed off this schedule — they're either
+    // already a 404 or about to become one. Leaving them alive lets a
+    // stale Failed-State linger in sessionStorage and replay on the
+    // next visit. We also INVALIDATE the project's schedule list so
+    // that when the list page re-mounts on the redirect, it refetches
+    // the truth from the server (otherwise a previously-cached list
+    // could keep showing a row that no longer exists, which is what
+    // started this loop in the first place).
+    queryClient.removeQueries({ queryKey: ["schedule", projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["tasks", projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["dependencies", projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["baseline", projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["views", projectId, scheduleId] });
+    queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+    toast.error("Schedule not found — it may have been deleted.", {
+      id: `sched-404-${scheduleId}`,
+    });
+    router.replace(`/schedule/${projectId}`);
+  }, [scheduleNotFound, projectId, scheduleId, queryClient, router]);
+
+  // While we redirect away from a 404'd schedule, render the same
+  // loading shell rather than briefly flashing the error page.
+  if (isLoading || scheduleNotFound) {
     return (
       <div className="scheduler-shell flex flex-1 flex-col items-center justify-center gap-3">
         <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--brand-teal)" }} />
         <div className="text-sm" style={{ color: "var(--text-secondary)" }}>
-          Loading schedule…
+          {scheduleNotFound ? "Returning to schedules…" : "Loading schedule…"}
         </div>
       </div>
     );

@@ -66,8 +66,22 @@ export function useDeleteSchedule(projectId: string) {
       );
       toast.success("Schedule deleted");
     },
-    onError: (error: any) => {
+    onError: (error: any, scheduleId) => {
       toast.dismiss("schedule-delete");
+      // A 404 here means the row in the list is a ghost — the API can't
+      // find it anymore. Evict it from the list cache and refetch so
+      // the UI reflects reality, and tell the user without making it
+      // sound like *they* did something wrong.
+      const status = error?.response?.status;
+      if (status === 404) {
+        queryClient.setQueryData<Schedule[]>(
+          ["schedules", projectId],
+          (current = []) => current.filter((s) => s.id !== scheduleId)
+        );
+        queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+        toast.error("That schedule no longer exists. Refreshed the list.");
+        return;
+      }
       toast.error(error?.response?.data?.message ?? "Failed to delete schedule");
     },
   });

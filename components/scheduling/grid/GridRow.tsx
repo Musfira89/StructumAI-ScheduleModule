@@ -103,6 +103,7 @@ function GridRowInner({
       case "responsible_company":return task.responsible_company ?? "";
       case "is_long_lead":       return task.is_long_lead ? "Yes" : "No";
       case "is_permit_inspection":return task.is_permit_inspection ? "Yes" : "No";
+      case "weekend_work_override": return task.weekend_work_override ? "Yes" : "No";
     }
   };
 
@@ -178,6 +179,7 @@ function GridRowInner({
 
       case "is_long_lead":
       case "is_permit_inspection":
+      case "weekend_work_override":
         return rawValue === "Yes"
           ? { color: "var(--color-warning, #F5A623)", fontWeight: 600 }
           : { color: "var(--text-disabled)", fontWeight: 400 };

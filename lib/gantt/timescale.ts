@@ -25,7 +25,7 @@ export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
     minorUnit: "day",
     minorLabelFormat: "dayNum",
     headerMajorHeight: 24,
-    headerMinorHeight: 24,
+    headerMinorHeight: 28,
   },
   week: {
     pxPerDay: 17,
@@ -244,7 +244,7 @@ export function generateMinorTicks(
       const isWeekend = dow === 0 || dow === 6;
       ticks.push({
         date: new Date(current),
-        label: `${current.getDate()}`,
+        label: `${DAY_SHORT[dow]}\n${current.getDate()}`,
         x,
         width: pxPerDay,
         isWeekend,
@@ -308,7 +308,7 @@ export interface NonWorkingColumn {
 export function generateNonWorkingColumns(
   range: GanttDateRange,
   pxPerDay: number,
-  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions"> | null
+  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null
 ): NonWorkingColumn[] {
   const columns: NonWorkingColumn[] = [];
   let current = new Date(range.refStart);
@@ -333,7 +333,7 @@ export const generateWeekendColumns = generateNonWorkingColumns;
 
 function getNonWorkingReason(
   date: Date,
-  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions"> | null
+  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null
 ): NonWorkingColumn["reason"] | null {
   const isoDate = toISODate(date);
 
@@ -349,7 +349,17 @@ function getNonWorkingReason(
   const workweek = calendar?.workweek;
   if (workweek) {
     const windows = workweek[getDayKey(date)];
-    return windows && windows.length > 0 ? null : "weekend";
+    if (windows && windows.length > 0) return null;
+
+    // If weekend day with no windows but allow_weekend_work is on,
+    // treat as working (fall back to Monday pattern)
+    const dow = date.getDay();
+    if ((dow === 0 || dow === 6) && calendar.allow_weekend_work) {
+      const monWindows = workweek.mon;
+      if (monWindows && monWindows.length > 0) return null;
+    }
+
+    return "weekend";
   }
 
   const dow = date.getDay();

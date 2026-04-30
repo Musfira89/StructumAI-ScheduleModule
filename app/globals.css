@@ -1031,3 +1031,10 @@
      .scheduler-panel .bg-\[var\(--color-dark\2c \#0D4D4D\)\] { background-color: var(--brand-teal); }
      .scheduler-panel .hover\:bg-\[\#0b3f3f\]:hover { background-color: var(--brand-teal-hover); }
    }
+
+   /* PDF export is handled server-side (see services/import-export/
+      pdf-export.ts) and produces a real vector document. No browser
+      print stylesheet is needed — and crucially, the dark scheduler
+      shell that was visible behind the print preview created blank
+      pages once the on-screen viewport ran out, which is what users
+      saw as the "white space at the bottom" of the print preview. */
