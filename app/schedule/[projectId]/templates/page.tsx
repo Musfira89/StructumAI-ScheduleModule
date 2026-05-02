@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useTemplates, useDeleteTemplate, useApplyTemplate } from "@/hooks/useTemplates";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import type { ScheduleTemplate, TemplateBlueprintTask } from "@/types";
 
 interface PageProps {
@@ -152,12 +153,15 @@ export default function TemplatesManagementPage({ params }: PageProps) {
             Structum Scheduling
           </span>
         </div>
-        <span
-          className="rounded px-2 py-1 font-mono text-[10px]"
-          style={{ background: "var(--bg-panel)", color: "var(--text-tertiary)", border: "1px solid var(--border-subtle)" }}
-        >
-          {projectId.slice(0, 8)}
-        </span>
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <span
+            className="rounded px-2 py-1 font-mono text-[10px]"
+            style={{ background: "var(--bg-panel)", color: "var(--text-tertiary)", border: "1px solid var(--border-subtle)" }}
+          >
+            {projectId.slice(0, 8)}
+          </span>
+        </div>
       </header>
 
       {/* ── Page body ── */}

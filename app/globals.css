@@ -166,11 +166,147 @@
      --sched-selected:       rgba(45,189,182,0.12);
      --sched-hover:          rgba(255,255,255,0.06);
      --sched-summary:        rgba(45,189,182,0.06);
-     --sched-critical-tint:  rgba(245,101,101,0.08);
+     /* Critical path tint — bumped from 0.08 to 0.13 for legibility in dark mode */
+     --sched-critical-tint:  rgba(245,101,101,0.13);
      --sched-shadow:         0 12px 40px rgba(0,0,0,0.45);
      --sched-shadow-soft:    0 6px 20px rgba(0,0,0,0.30);
+     /* Non-working day column stripes (repeating-linear-gradient in Schedulingworkspace) */
+     --gantt-nonworking-a:   rgba(15,23,42,0.58);
+     --gantt-nonworking-b:   rgba(15,23,42,0.34);
    }
    
+   /* ═════════════════════════════════════════════════════════════════════════════
+      LIGHT MODE — activated by [data-theme="light"] on <html>.
+      Dark mode remains the default (:root above).
+
+      Design principles:
+        • Surfaces use a layered white-to-light-gray hierarchy
+        • Brand teal (#2DBDB6) is kept identical — it reads well on both
+        • Critical path red is deepened to #DC2626 for WCAG AA contrast
+          on light backgrounds (vs the softer #F56565 used on dark)
+        • Interactive hover states use rgba(0,0,0,...) not rgba(255,255,255,...)
+      ═════════════════════════════════════════════════════════════════════════════ */
+   [data-theme="light"] {
+     color-scheme: light;
+
+     /* ── Surface layers ── */
+     --bg-titlebar:     #F8F9FA;
+     --bg-sidebar:      #F0F2F5;
+     --bg-editor:       #FFFFFF;
+     --bg-panel:        #F8F9FA;
+     --bg-input:        #FFFFFF;
+     --bg-hover:        #EDF2F7;
+
+     /* ── Grid-specific surfaces ── */
+     --bg-grid:         #FFFFFF;
+     --bg-grid-alt:     #F7FAFB;
+     --bg-grid-header:  #EDF2F7;
+     --bg-grid-hover:   #E8F4F8;
+     --bg-grid-selected:#D9F2F1;
+
+     /* ── Legacy aliases ── */
+     --bg-deepest:      var(--bg-editor);
+     --bg-base:         var(--bg-sidebar);
+     --bg-surface:      var(--bg-grid);
+     --bg-elevated:     var(--bg-panel);
+
+     /* ── Text hierarchy ── */
+     --text-primary:    #111827;
+     --text-secondary:  #374151;
+     --text-tertiary:   #6B7280;
+     --text-disabled:   #9CA3AF;
+     --text-bright:     #030712;
+
+     /* ── Borders ── */
+     --border-default:  #E2E8F0;
+     --border-subtle:   #EDF2F7;
+     --border-strong:   #CBD5E0;
+
+     /* ── Grid borders ── */
+     --grid-border:         #E2E8F0;
+     --grid-border-subtle:  #EDF2F7;
+     --grid-header-bg:      var(--bg-grid-header);
+     --grid-header-border:  #CBD5E0;
+     --grid-row-hover:      var(--bg-grid-hover);
+     --grid-row-selected:   var(--bg-grid-selected);
+     --grid-row-alt:        var(--bg-grid-alt);
+
+     /* ── Brand (unchanged — works on both modes) ── */
+     --brand-teal:        #2DBDB6;
+     --brand-teal-hover:  #26A8A2;
+     --brand-teal-muted:  #1A8A85;
+     --brand-teal-dark:   #0D4D4D;
+     --brand-teal-deep:   #0A2E2E;
+     --brand-teal-light:  #E6F7F6;
+     --brand-teal-accent: #8FCFCF;
+
+     /* ── Gantt bars — critical deepened for contrast on white ── */
+     --gantt-bar:             #2DBDB6;
+     --gantt-bar-hover:       #26A8A2;
+     --gantt-critical:        #DC2626;   /* WCAG AA on #FFFFFF: 5.74:1 */
+     --gantt-critical-hover:  #EF4444;
+     --gantt-summary:         #2DBDB6;
+     --gantt-summary-opacity: 0.9;
+     --gantt-milestone:       #D97706;
+     --gantt-progress-fill:   #1A8A85;
+     --gantt-dependency:      #718096;
+     --gantt-driving-dep:     #DC2626;
+     --gantt-today:           #D97706;
+     --gantt-nonworking:      rgba(0,0,0,0.04);
+
+     /* ── Inputs ── */
+     --input-bg:           var(--bg-input);
+     --input-border:       var(--border-default);
+     --input-focus-border: var(--brand-teal);
+
+     /* ── Semantic ── */
+     --color-success: #16A34A;
+     --color-warning: #D97706;
+     --color-error:   #DC2626;
+     --color-info:    #2563EB;
+
+     /* ── Toolbar ── */
+     --toolbar-bg:         var(--bg-sidebar);
+     --toolbar-border:     var(--border-default);
+     --toolbar-active-bg:  var(--brand-teal);
+     --toolbar-active-text:#FFFFFF;
+
+     /* ── Scheduler semantic aliases ── */
+     --sched-bg:             var(--bg-editor);
+     --sched-bg-2:           var(--bg-sidebar);
+     --sched-surface:        var(--bg-grid);
+     --sched-surface-2:      var(--bg-panel);
+     --sched-surface-3:      var(--bg-hover);
+     --sched-panel:          var(--bg-panel);
+     --sched-panel-elevated: #E2E8F0;
+     --sched-border:         var(--border-default);
+     --sched-border-strong:  var(--border-strong);
+     --sched-grid-line:      var(--border-subtle);
+     --sched-grid-line-soft: rgba(226,232,240,0.8);
+     --sched-text:           var(--text-primary);
+     --sched-text-muted:     var(--text-secondary);
+     --sched-text-subtle:    var(--text-tertiary);
+     --sched-selected:       rgba(45,189,182,0.14);
+     --sched-hover:          rgba(0,0,0,0.04);
+     --sched-summary:        rgba(45,189,182,0.08);
+     --sched-critical-tint:  rgba(220,38,38,0.07);
+     --sched-shadow:         0 12px 40px rgba(0,0,0,0.10);
+     --sched-shadow-soft:    0 4px 16px rgba(0,0,0,0.07);
+     /* Non-working day columns — very subtle on white */
+     --color-nonworking:     rgba(0,0,0,0.05);
+     --gantt-nonworking:     rgba(0,0,0,0.05);
+     --gantt-nonworking-a:   rgba(0,0,0,0.055);
+     --gantt-nonworking-b:   rgba(0,0,0,0.028);
+   }
+
+   /* Light-mode scrollbar (dark thumb on light track) */
+   [data-theme="light"] ::-webkit-scrollbar-thumb {
+     background: rgba(0,0,0,0.16);
+   }
+   [data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+     background: rgba(0,0,0,0.28);
+   }
+
    /* ─────────────────────────────────────────────────────────────────────────────
       Base styles
       ───────────────────────────────────────────────────────────────────────────── */
@@ -1030,6 +1166,236 @@
      /* Calendar panel specific overrides */
      .scheduler-panel .bg-\[var\(--color-dark\2c \#0D4D4D\)\] { background-color: var(--brand-teal); }
      .scheduler-panel .hover\:bg-\[\#0b3f3f\]:hover { background-color: var(--brand-teal-hover); }
+   }
+
+   /* ═════════════════════════════════════════════════════════════════════════════
+      LIGHT MODE — component overrides
+      These selectors patch the component-layer rules that use hardcoded
+      rgba(255,255,255,...) for hover/interactive states. In light mode those
+      values make backgrounds BRIGHTER, which is wrong; they must use
+      rgba(0,0,0,...) instead.
+      ═════════════════════════════════════════════════════════════════════════════ */
+   [data-theme="light"] {
+     /* Scrollbar */
+     color-scheme: light;
+
+     /* body base */
+     & body { color: var(--text-primary); }
+
+     /* input color-scheme */
+     & select, & input, & textarea { color-scheme: light; }
+
+     /* Toolbar buttons */
+     & .scheduler-toolbar-btn:hover:not(:disabled) {
+       background: rgba(0,0,0,0.06);
+       color: var(--text-primary);
+     }
+
+     /* Toolbar cluster / control group */
+     & .scheduler-toolbar-cluster,
+     & .scheduler-control-group {
+       background: rgba(0,0,0,0.03);
+     }
+
+     & .scheduler-btn:hover:not(:disabled) {
+       background: rgba(0,0,0,0.05);
+       color: var(--text-primary);
+     }
+
+     /* Menu chips */
+     & .scheduler-menu-chip {
+       background: rgba(0,0,0,0.04);
+     }
+     & .scheduler-menu-chip:hover:not(:disabled) {
+       background: rgba(0,0,0,0.08);
+       color: var(--text-primary);
+     }
+
+     /* Menu items */
+     & .scheduler-menu-item:hover:not(:disabled),
+     & .scheduler-menu-action:hover:not(:disabled),
+     & .scheduler-menu-link:hover {
+       background: rgba(0,0,0,0.05);
+       color: var(--text-primary);
+     }
+
+     /* Rail buttons */
+     & .scheduler-rail-button:hover:not(:disabled) {
+       background: rgba(0,0,0,0.06);
+       color: var(--text-primary);
+     }
+
+     /* Context menu */
+     & .scheduler-context-item:hover {
+       background: rgba(0,0,0,0.05);
+       color: var(--text-primary);
+     }
+
+     /* Critical grid row — light mode uses a crisp left border + subtle fill */
+     & .scheduler-grid-row.is-critical:not(.is-summary) {
+       background: linear-gradient(90deg, rgba(220,38,38,0.07), transparent 22%);
+       border-left: 3px solid var(--gantt-critical);
+     }
+
+     /* Tailwind slate overrides need to revert to actual light colours */
+     & .scheduler-shell .bg-white,
+     & .scheduler-workspace .bg-white,
+     & .scheduler-panel .bg-white,
+     & .scheduler-context-menu .bg-white {
+       background-color: #FFFFFF;
+     }
+
+     & .scheduler-shell .bg-slate-50,
+     & .scheduler-shell .bg-slate-100,
+     & .scheduler-workspace .bg-slate-50,
+     & .scheduler-workspace .bg-slate-100,
+     & .scheduler-panel .bg-slate-50,
+     & .scheduler-panel .bg-slate-100 {
+       background-color: #F8FAFC;
+     }
+
+     & .scheduler-shell .text-slate-900,
+     & .scheduler-shell .text-slate-800,
+     & .scheduler-shell .text-slate-700,
+     & .scheduler-workspace .text-slate-900,
+     & .scheduler-workspace .text-slate-800,
+     & .scheduler-workspace .text-slate-700 {
+       color: #111827;
+     }
+
+     & .scheduler-shell .text-slate-600,
+     & .scheduler-shell .text-slate-500,
+     & .scheduler-workspace .text-slate-600,
+     & .scheduler-workspace .text-slate-500 {
+       color: #374151;
+     }
+
+     & .scheduler-shell .border-slate-100,
+     & .scheduler-shell .border-slate-200,
+     & .scheduler-shell .border-slate-300,
+     & .scheduler-workspace .border-slate-100,
+     & .scheduler-workspace .border-slate-200,
+     & .scheduler-workspace .border-slate-300 {
+       border-color: #E2E8F0;
+     }
+
+     & .scheduler-shell input:not([type="range"]),
+     & .scheduler-shell select,
+     & .scheduler-shell textarea,
+     & .scheduler-workspace input:not([type="range"]),
+     & .scheduler-workspace select,
+     & .scheduler-workspace textarea,
+     & .scheduler-panel input:not([type="range"]),
+     & .scheduler-panel select,
+     & .scheduler-panel textarea {
+       background-color: #FFFFFF;
+       border-color: #CBD5E0;
+       color: #111827;
+     }
+
+     /* Panel overrides for light mode */
+     & .scheduler-panel .hover\:bg-slate-100:hover,
+     & .scheduler-shell .hover\:bg-slate-100:hover {
+       background-color: #EDF2F7;
+     }
+     & .scheduler-panel .hover\:bg-slate-50:hover,
+     & .scheduler-shell .hover\:bg-slate-50:hover {
+       background-color: #F7FAFC;
+     }
+     & .scheduler-panel .hover\:text-red-500:hover,
+     & .scheduler-panel .hover\:text-red-600:hover {
+       color: #DC2626;
+     }
+     & .scheduler-panel .text-red-600 {
+       color: #DC2626;
+     }
+     & .scheduler-panel .text-teal-700,
+     & .scheduler-panel .text-teal-500 {
+       color: #0D9488;
+     }
+     & .scheduler-panel .hover\:bg-red-50:hover {
+       background-color: rgba(220,38,38,0.08);
+     }
+     & .scheduler-panel .bg-amber-50 { background-color: #FFFBEB; }
+     & .scheduler-panel .text-amber-800 { color: #92400E; }
+     & .scheduler-panel .bg-violet-50 { background-color: #F5F3FF; }
+     & .scheduler-panel .text-violet-800 { color: #5B21B6; }
+     & .scheduler-panel .bg-slate-900 { background-color: var(--brand-teal); }
+     & .scheduler-panel .hover\:bg-slate-700:hover { background-color: var(--brand-teal-hover); }
+
+     /* Gantt body scrollbar */
+     & .scheduler-gantt-body::-webkit-scrollbar-thumb {
+       background: #CBD5E0;
+       border-color: #FFFFFF;
+     }
+     & .scheduler-gantt-body::-webkit-scrollbar-thumb:hover {
+       background: var(--brand-teal);
+     }
+
+     /* Gantt non-working tint */
+     & .scheduler-gantt-minor.is-weekend {
+       background: rgba(0,0,0,0.04);
+       color: var(--text-tertiary);
+     }
+
+     /* Today label in light mode: dark text on amber pill */
+     & .gantt-today-label {
+       color: #1E1E1E;
+     }
+
+     /* Grid toolbar (GridToolbar.tsx uses hardcoded Tailwind classes) */
+     & .scheduler-grid-pane [class*="bg-slate-50"] {
+       background-color: var(--bg-grid-header);
+     }
+
+     /* ── Status indicator — readable colours on white backgrounds ── */
+     & .scheduler-status-indicator.is-saving {
+       background: rgba(217,119,6,0.10);
+       color: #92400E;
+     }
+     & .scheduler-status-indicator.is-error {
+       background: rgba(220,38,38,0.10);
+       color: #DC2626;
+     }
+     & .scheduler-status-indicator.is-saved {
+       background: rgba(22,163,74,0.10);
+       color: #16A34A;
+     }
+
+     /* ── Danger / critical button colours — visible on white ── */
+     & .scheduler-btn-critical {
+       background: rgba(220,38,38,0.10);
+       color: #DC2626;
+       border-color: rgba(220,38,38,0.25);
+     }
+     & .scheduler-btn-danger:hover:not(:disabled) {
+       background: rgba(220,38,38,0.08);
+       color: #DC2626;
+     }
+     & .scheduler-toolbar-btn-danger:hover:not(:disabled) {
+       background: rgba(220,38,38,0.08);
+       color: #DC2626;
+     }
+
+     /* ── Critical Path toolbar button ── */
+     & .scheduler-btn-critical-path {
+       background: rgba(220,38,38,0.08);
+       border-color: rgba(220,38,38,0.22);
+       color: #DC2626;
+     }
+     & .scheduler-btn-critical-path:hover:not(:disabled) {
+       background: rgba(220,38,38,0.14);
+     }
+     & .scheduler-btn-critical-path.is-active {
+       background: rgba(220,38,38,0.14);
+       border-color: rgba(220,38,38,0.35);
+     }
+   }
+
+   /* ── Dark-mode critical path grid row left accent (always present) ── */
+   :root .scheduler-grid-row.is-critical:not(.is-summary) {
+     background: linear-gradient(90deg, rgba(245,101,101,0.13), transparent 22%);
+     border-left: 3px solid rgba(245,101,101,0.55);
    }
 
    /* PDF export is handled server-side (see services/import-export/

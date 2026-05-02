@@ -38,40 +38,65 @@ const TABLE_COLS = [
 
 const TABLE_WIDTH = TABLE_COLS.reduce((sum, c) => sum + c.width, 0);
 
-// Colors — pulled directly from the dark scheduler theme used on
-// screen (see globals.css). Keeping these in lock-step with the web
-// is what makes the PDF look like a screenshot of the workspace
-// instead of "some other report".
-const COLOR = {
-  pageBg:      "#1E1E22", // --bg-editor
-  panelBg:     "#252528", // toolbar / strip
-  rowBg:       "#1E1E22", // base row
-  rowAlt:      "#23232A", // subtle striping (lighter than rowBg by a hair)
-  rowSelected: "#2A3F40", // teal-tinted (unused for export — kept for parity)
-
-  text:        "#D4D4D8", // --text-primary
-  textMuted:   "#8A8A93", // --text-tertiary
-  textBright:  "#F4F4F5", // --text-bright
-
-  border:      "#2F2F36", // subtle grid line
-  borderStrong:"#3F3F46", // header / pane border
-
-  bar:         "#2DBDB6", // --brand-teal
-  barProgress: "#0D4D4D", // dark teal overlay (matches web progress fill)
-  barLabel:    "#0A1A1A", // dark text on teal bar (matches web)
-  summary:     "#0D4D4D", // summary bracket teal
-  critical:    "#F56565", // softer red on dark
-  milestone:   "#ECC94B", // gold
-
-  weekend:     "#16161A", // darker than rowBg — visible band
-  holiday:     "#3D1A1A", // muted red wash for holidays/exceptions
-
-  today:       "#ED8936", // orange today-line
-  headerBg:    "#0F0F12", // very dark header strip
+// Colors — dark mode (default). Mirrors globals.css :root variables so the
+// PDF matches the on-screen workspace.
+const DARK_COLOR = {
+  pageBg:      "#1E1E22",
+  panelBg:     "#252528",
+  rowBg:       "#1E1E22",
+  rowAlt:      "#23232A",
+  rowSelected: "#2A3F40",
+  text:        "#D4D4D8",
+  textMuted:   "#8A8A93",
+  textBright:  "#F4F4F5",
+  border:      "#2F2F36",
+  borderStrong:"#3F3F46",
+  bar:         "#2DBDB6",
+  barProgress: "#0D4D4D",
+  barLabel:    "#FFFFFF",
+  summary:     "#0D4D4D",
+  critical:    "#F56565",
+  milestone:   "#ECC94B",
+  weekend:     "#16161A",
+  holiday:     "#3D1A1A",
+  today:       "#ED8936",
+  headerBg:    "#0F0F12",
   headerText:  "#F4F4F5",
-  timescaleBg: "#1A1A20", // major row
-  timescaleAlt:"#15151A", // minor row
+  timescaleBg: "#1A1A20",
+  timescaleAlt:"#15151A",
 };
+
+// Colors — light mode. Mirrors globals.css [data-theme="light"] variables.
+// Critical red is DC2626 (WCAG AA on white). Bars on white need a darker
+// label so we flip barLabel to near-black.
+const LIGHT_COLOR = {
+  pageBg:      "#FFFFFF",
+  panelBg:     "#F0F2F5",
+  rowBg:       "#FFFFFF",
+  rowAlt:      "#F7FAFB",
+  rowSelected: "#D9F2F1",
+  text:        "#111827",
+  textMuted:   "#6B7280",
+  textBright:  "#030712",
+  border:      "#E2E8F0",
+  borderStrong:"#CBD5E0",
+  bar:         "#2DBDB6",
+  barProgress: "#1A8A85",
+  barLabel:    "#0A1A1A",
+  summary:     "#1A8A85",
+  critical:    "#DC2626",
+  milestone:   "#D97706",
+  weekend:     "#F0F2F5",
+  holiday:     "#FEE2E2",
+  today:       "#D97706",
+  headerBg:    "#EDF2F7",
+  headerText:  "#111827",
+  timescaleBg: "#F8F9FA",
+  timescaleAlt:"#EDF2F7",
+};
+
+// Active palette — swapped by renderSchedulePdf based on lightMode flag.
+let COLOR = DARK_COLOR;
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
@@ -177,12 +202,23 @@ export interface SchedulePdfInput {
    * Mirrors the on-screen Critical Path toggle so a user who has the
    * overlay off doesn't get a "surprise red" report. */
   showCriticalPath?: boolean;
+  /** When true, generates a white-background report that matches the
+   * web UI's light mode. Defaults to false (dark mode). */
+  lightMode?: boolean;
 }
 
 /**
  * Render the schedule to a PDF and resolve to a Buffer ready to upload.
+ * Pass lightMode: true to generate a white-background report matching the
+ * web UI's light theme (e.g. when the user has light mode active).
  */
 export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
+  // Switch the module-level COLOR palette before any drawing functions run.
+  // This is intentionally a module-level mutation (not passed as a parameter
+  // through every helper) to keep the drawing call-sites clean. PDF rendering
+  // is synchronous and single-threaded on the server, so there is no race.
+  COLOR = input.lightMode ? LIGHT_COLOR : DARK_COLOR;
+
   const allRows = buildFlatRows(input.tasks);
   const filterSet = input.selectedTaskUids?.length
     ? new Set(input.selectedTaskUids)

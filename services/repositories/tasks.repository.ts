@@ -107,43 +107,48 @@ export const tasksRepository = {
       const task = data.tasks.find((entry) => entry.task_uid === taskUid && !entry.archived_at);
       if (!task) return null;
 
-      const assign = <K extends keyof Task>(field: K, value: Task[K] | undefined) => {
-        if (value !== undefined) task[field] = value as Task[K];
+      // Use `key in patch` to distinguish "field was explicitly set to null"
+      // from "field was not included in the patch at all".
+      //
+      // The previous pattern `patch.x ?? (patch.x === null ? null : undefined)`
+      // was equivalent to just `patch.x` because null ?? ... never evaluates
+      // the right-hand side — meaning null was always passed through, making
+      // the guard completely redundant and the intent of clearing a nullable
+      // field vs. not touching it impossible to express.
+      const setIfPresent = <K extends keyof Task>(field: K) => {
+        if (field in patch) task[field] = (patch as Partial<Task>)[field] as Task[K];
       };
 
-      assign("name", patch.name);
-      assign("parent_id", patch.parent_id ?? (patch.parent_id === null ? null : undefined));
-      assign("duration_minutes", patch.duration_minutes);
-      assign("is_milestone", patch.is_milestone);
-      assign("start_at", patch.start_at ?? (patch.start_at === null ? null : undefined));
-      assign("finish_at", patch.finish_at ?? (patch.finish_at === null ? null : undefined));
-      assign("calendar_id", patch.calendar_id ?? (patch.calendar_id === null ? null : undefined));
-      assign("constraint_type", patch.constraint_type);
-      assign("constraint_date", patch.constraint_date ?? (patch.constraint_date === null ? null : undefined));
-      assign("deadline", patch.deadline ?? (patch.deadline === null ? null : undefined));
-      assign("percent_complete", patch.percent_complete);
-      assign("actual_start", patch.actual_start ?? (patch.actual_start === null ? null : undefined));
-      assign("actual_finish", patch.actual_finish ?? (patch.actual_finish === null ? null : undefined));
-      assign("remaining_minutes", patch.remaining_minutes ?? (patch.remaining_minutes === null ? null : undefined));
-      assign("notes", patch.notes ?? (patch.notes === null ? null : undefined));
-      assign("area", patch.area ?? (patch.area === null ? null : undefined));
-      assign("trade", patch.trade ?? (patch.trade === null ? null : undefined));
-      assign("zone", patch.zone ?? (patch.zone === null ? null : undefined));
-      assign("building", patch.building ?? (patch.building === null ? null : undefined));
-      assign("level_floor", patch.level_floor ?? (patch.level_floor === null ? null : undefined));
-      assign("work_package", patch.work_package ?? (patch.work_package === null ? null : undefined));
-      assign(
-        "responsible_company",
-        patch.responsible_company ?? (patch.responsible_company === null ? null : undefined)
-      );
-      assign("is_long_lead", patch.is_long_lead);
-      assign("is_permit_inspection", patch.is_permit_inspection);
-      assign("weekend_work_override", patch.weekend_work_override);
+      setIfPresent("name");
+      setIfPresent("parent_id");
+      setIfPresent("duration_minutes");
+      setIfPresent("is_milestone");
+      setIfPresent("start_at");
+      setIfPresent("finish_at");
+      setIfPresent("calendar_id");
+      setIfPresent("constraint_type");
+      setIfPresent("constraint_date");
+      setIfPresent("deadline");
+      setIfPresent("percent_complete");
+      setIfPresent("actual_start");
+      setIfPresent("actual_finish");
+      setIfPresent("remaining_minutes");
+      setIfPresent("notes");
+      setIfPresent("area");
+      setIfPresent("trade");
+      setIfPresent("zone");
+      setIfPresent("building");
+      setIfPresent("level_floor");
+      setIfPresent("work_package");
+      setIfPresent("responsible_company");
+      setIfPresent("is_long_lead");
+      setIfPresent("is_permit_inspection");
+      setIfPresent("weekend_work_override");
 
-      if (patch.custom_fields !== undefined) {
+      if ("custom_fields" in patch) {
         task.custom_fields = patch.custom_fields ?? {};
       }
-      if (patch.outline_level !== undefined) {
+      if ("outline_level" in patch && patch.outline_level !== undefined) {
         task.outline_level = patch.outline_level;
       }
       task.updated_at = nowIso();

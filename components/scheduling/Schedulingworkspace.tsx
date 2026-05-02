@@ -76,7 +76,7 @@ import {
 import { useGanttInteraction } from "@/hooks/useGanttInteraction";
 import { getConstructionFieldValue } from "@/lib/construction-fields";
 import { parseDuration, parseGridDate } from "@/lib/grid-helpers";
-import { BUILT_IN_VIEWS, getBuiltInView } from "@/lib/scheduling/view-presets";
+import { BUILT_IN_VIEWS, getBuiltInView, getBuiltInViewOrDefault } from "@/lib/scheduling/view-presets";
 
 // Grid components
 import { GridHeader } from "./grid/GridHeader";
@@ -630,7 +630,7 @@ export function SchedulingWorkspace({
       ) ?? getBuiltInView(activeViewId.replace("builtin:", ""))
     : undefined;
   const activeView =
-    activeSavedView ?? activeBuiltInView ?? getBuiltInView("primary");
+    activeSavedView ?? activeBuiltInView ?? getBuiltInViewOrDefault("primary");
   const activeViewFilters = activeView?.filters ?? [];
   const activeViewTaskUids = (activeSavedView as SavedView | undefined)?.task_uids ?? null;
   const activeGroupBy = activeView?.group_by;
@@ -2911,7 +2911,7 @@ export function SchedulingWorkspace({
                     background:
                       col.reason === "holiday" || col.reason === "exception"
                         ? "repeating-linear-gradient(180deg, rgba(248,113,113,0.12) 0px, rgba(248,113,113,0.12) 32px, rgba(248,113,113,0.06) 32px, rgba(248,113,113,0.06) 64px)"
-                        : "repeating-linear-gradient(180deg, rgba(15,23,42,0.58) 0px, rgba(15,23,42,0.58) 32px, rgba(15,23,42,0.34) 32px, rgba(15,23,42,0.34) 64px)",
+                        : "repeating-linear-gradient(180deg, var(--gantt-nonworking-a) 0px, var(--gantt-nonworking-a) 32px, var(--gantt-nonworking-b) 32px, var(--gantt-nonworking-b) 64px)",
                   }}
                 />
               ))}

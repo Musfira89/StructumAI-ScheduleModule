@@ -162,6 +162,21 @@ export const BUILT_IN_VIEWS: BuiltInView[] = [
   },
 ];
 
-export function getBuiltInView(id: string): BuiltInView {
+/**
+ * Returns the built-in view for the given id, or null if the id is unknown.
+ *
+ * Previously this silently returned BUILT_IN_VIEWS[0] for unknown ids,
+ * which made misconfigured view references invisible during debugging.
+ * Callers should fall back to a default explicitly if needed.
+ */
+export function getBuiltInView(id: string): BuiltInView | null {
+  return BUILT_IN_VIEWS.find((view) => view.id === id) ?? null;
+}
+
+/**
+ * Returns the built-in view for the given id, falling back to the
+ * primary planning view. Use this only when a default is always valid.
+ */
+export function getBuiltInViewOrDefault(id: string): BuiltInView {
   return BUILT_IN_VIEWS.find((view) => view.id === id) ?? BUILT_IN_VIEWS[0];
 }

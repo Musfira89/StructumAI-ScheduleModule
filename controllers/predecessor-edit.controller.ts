@@ -6,7 +6,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import type { NextRequest } from "next/server";
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import {
   apiSuccess,
   apiError,
@@ -15,10 +15,10 @@ import {
   apiUnprocessable,
   getRequestContext,
 } from "@/lib/api-response";
+import { SchedulingError } from "@/lib/scheduling-error";
 import { tasksRepository } from "@/services/repositories/tasks.repository";
 import { schedulesRepository } from "@/services/repositories/schedules.repository";
 import { syncPredecessorString } from "@/services/predecessor-sync.service";
-import { ZodError } from "zod";
 
 const predecessorUpdateSchema = z.object({
   predecessors: z.string().max(500),
@@ -58,24 +58,23 @@ export const predecessorEditController = {
       );
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      const msg = (err as Error).message;
 
-      // Parser errors, cycle errors, etc. → 422
-      if (
-        msg.includes("Invalid predecessor") ||
-        msg.includes("not found") ||
-        msg.includes("Circular") ||
-        msg.includes("cannot depend on itself")
-      ) {
-        const code = msg.includes("Circular")
-          ? "CIRCULAR_DEPENDENCY"
-          : msg.includes("Invalid predecessor")
-          ? "INVALID_PREDECESSOR"
-          : "UNPROCESSABLE";
-        return apiUnprocessable(msg, code);
+      // SchedulingError carries a machine-readable code — no fragile
+      // substring matching on .message needed.
+      if (err instanceof SchedulingError) {
+        const domainCodes = new Set([
+          "INVALID_PREDECESSOR",
+          "TASK_NOT_FOUND",
+          "SELF_DEPENDENCY",
+          "CIRCULAR_DEPENDENCY",
+          "UNPROCESSABLE",
+        ] as const);
+        if (domainCodes.has(err.code as never)) {
+          return apiUnprocessable(err.message, err.code);
+        }
       }
 
-      return apiError(msg, 500, "INTERNAL_ERROR");
+      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
     }
   },
 };

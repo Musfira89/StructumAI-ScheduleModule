@@ -14,6 +14,7 @@ import { useSchedule } from "@/hooks/useSchedule";
 import { useTasks, useDependencies } from "@/hooks/useTasks";
 import { useCalendars } from "@/hooks/useCalendar";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 interface PageProps {
   params: Promise<{ projectId: string; scheduleId: string }>;
@@ -162,8 +163,9 @@ export default function SchedulePage({ params }: PageProps) {
           </div>
         </div>
 
-        {/* Right — All Schedules link + current schedule badge */}
+        {/* Right — theme toggle + All Schedules link + current schedule badge */}
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <Link
             href={`/schedule/${projectId}`}
             title="Back to schedule list"

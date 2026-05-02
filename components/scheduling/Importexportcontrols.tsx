@@ -285,6 +285,11 @@ export function ImportExportControls({
             // colour every bar teal — even bars that are technically
             // critical — so the report mirrors what the user sees.
             show_critical_path: showCriticalPath,
+            // Mirror the active theme so the PDF matches what the user
+            // sees on screen — white background when light mode is on.
+            light_mode:
+              typeof window !== "undefined" &&
+              localStorage.getItem("scheduler-theme") === "light",
           },
           { timeout: 180000, responseType: "blob" }
         );

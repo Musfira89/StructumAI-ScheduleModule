@@ -8,6 +8,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { parsePredecessorString, checkForCycles } from "@/lib/scheduling";
+import { SchedulingError } from "@/lib/scheduling-error";
 import { tasksRepository } from "./repositories/tasks.repository";
 import { dependenciesRepository } from "./repositories/dependencies.repository";
 import { schedulesRepository } from "./repositories/schedules.repository";
@@ -35,10 +36,10 @@ export async function syncPredecessorString(
 ): Promise<SyncPredecessorsResult> {
   // 1. Load successor task
   const succ = await tasksRepository.findByUid(successorTaskUid);
-  if (!succ) throw new Error(`Task ${successorTaskUid} not found`);
+  if (!succ) throw new SchedulingError(`Task ${successorTaskUid} not found`, "TASK_NOT_FOUND");
 
   const schedule = await schedulesRepository.findById(succ.schedule_id);
-  if (!schedule) throw new Error(`Schedule not found`);
+  if (!schedule) throw new SchedulingError(`Schedule not found`, "SCHEDULE_NOT_FOUND");
 
   // 2. Parse the string
   const trimmed = predecessorString.trim();
@@ -47,9 +48,11 @@ export async function syncPredecessorString(
     : { predecessors: [], errors: [] };
 
   if (parsed.errors.length > 0) {
-    // Surface parser errors — caller should return 422
-    throw new Error(
-      `Invalid predecessor string: ${parsed.errors.join("; ")}`
+    // Surface parser errors as a typed SchedulingError so the controller
+    // can classify the response code without fragile string matching.
+    throw new SchedulingError(
+      `Invalid predecessor string: ${parsed.errors.join("; ")}`,
+      "INVALID_PREDECESSOR"
     );
   }
 
@@ -70,10 +73,13 @@ export async function syncPredecessorString(
   for (const p of parsed.predecessors) {
     const predUid = displayToUid.get(p.display_id);
     if (!predUid) {
-      throw new Error(`Predecessor task ID ${p.display_id} not found`);
+      throw new SchedulingError(`Predecessor task ID ${p.display_id} not found`, "TASK_NOT_FOUND");
     }
     if (predUid === successorTaskUid) {
-      throw new Error(`A task cannot depend on itself (task ${p.display_id})`);
+      throw new SchedulingError(
+        `A task cannot depend on itself (task ${p.display_id})`,
+        "SELF_DEPENDENCY"
+      );
     }
     resolvedPreds.push({
       predecessor_task_uid: predUid,
@@ -143,7 +149,10 @@ export async function syncPredecessorString(
 
   const cycleCheck = checkForCycles(simulatedFinal);
   if (cycleCheck.has_cycle) {
-    throw new Error(cycleCheck.message ?? "Circular dependency detected");
+    throw new SchedulingError(
+      cycleCheck.message ?? "Circular dependency detected",
+      "CIRCULAR_DEPENDENCY"
+    );
   }
 
   // 8. Apply changes

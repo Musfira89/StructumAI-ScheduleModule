@@ -67,8 +67,9 @@ export function DependencyOverlay({
     const result: DepPathWithDep[] = [];
     for (const dep of dependencies) {
       const path = computeDepPath(dep, taskMap, dateRange, pxPerDay, rowIndexMap);
+      // path is already guarded by the if — the null as never arm was unreachable.
       if (path) {
-        result.push(path ? { dep, ...path } : null as never);
+        result.push({ dep, ...path });
       }
     }
     return result;
@@ -113,10 +114,12 @@ export function DependencyOverlay({
         </marker>
       </defs>
 
-      {paths.map((p, i) => {
+      {paths.map((p) => {
         const isHighlighted = showCriticalPath && p.isDriving;
+        // Use the dependency's stable id as key — index-based keys cause
+        // mis-matched animations when the dependency list is reordered.
         return (
-        <g key={`dep-${i}`}>
+        <g key={p.dep.id}>
           {/* Visible line */}
           <path
             d={p.pathData!}

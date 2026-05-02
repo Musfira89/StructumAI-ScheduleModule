@@ -31,8 +31,10 @@ export function parsePredecessorString(input: string): {
   const predecessors: ParsedPredecessor[] = [];
   const errors: string[] = [];
 
+  // Empty input means "no predecessors" — not an error. Callers should
+  // not need to guard against an empty string before calling this function.
   if (!input || !input.trim()) {
-    return { predecessors, errors: ["Empty predecessor string"] };
+    return { predecessors, errors: [] };
   }
 
   const parts = input.split(",").map((s) => s.trim());

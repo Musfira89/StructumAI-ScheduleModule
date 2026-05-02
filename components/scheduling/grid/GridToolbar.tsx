@@ -78,7 +78,13 @@ export function GridToolbar({ projectId, scheduleId }: GridToolbarProps) {
   const hasSelection = !!selectedTaskUid;
 
   return (
-    <div className="flex h-9 items-center gap-0.5 bg-slate-50 px-2">
+    <div
+      className="flex h-9 items-center gap-0.5 px-2"
+      style={{
+        background: "var(--bg-grid-header)",
+        borderBottom: "1px solid var(--border-subtle)",
+      }}
+    >
       <ToolbarButton onClick={handleAdd} icon={<Plus className="h-3.5 w-3.5" />} label="Add Task" accent />
       <Divider />
       <ToolbarButton
@@ -107,9 +113,12 @@ export function GridToolbar({ projectId, scheduleId }: GridToolbarProps) {
 
       {/* Recalc indicator */}
       {isRecalculating && (
-        <div className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium text-teal-700">
-          <Loader2 className="h-3 w-3 animate-spin text-[var(--color-primary,#185ABD)]" />
-          <span className="text-[#616161]">Calculating…</span>
+        <div
+          className="flex items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium"
+          style={{ color: "var(--brand-teal)" }}
+        >
+          <Loader2 className="h-3 w-3 animate-spin" />
+          <span style={{ color: "var(--text-secondary)" }}>Calculating…</span>
         </div>
       )}
     </div>
@@ -131,18 +140,29 @@ function ToolbarButton({
   accent?: boolean;
   destructive?: boolean;
 }) {
-  let classes =
-    "flex items-center gap-1 rounded px-2 py-1 text-[12px] font-medium transition-colors ";
-
-  if (disabled) {
-    classes += "cursor-not-allowed text-slate-400 opacity-50";
-  } else if (destructive) {
-    classes += "text-slate-600 hover:bg-red-50 hover:text-red-700";
-  } else if (accent) {
-    classes += "text-[var(--color-primary,#185ABD)] hover:bg-blue-50";
-  } else {
-    classes += "text-slate-600 hover:bg-slate-100 hover:text-slate-800";
-  }
+  // Use inline CSS variables so the button respects both light and dark mode
+  // without fighting Tailwind specificity or relying on bg-* class overrides.
+  const base: React.CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    padding: "2px 8px",
+    borderRadius: "4px",
+    fontSize: "12px",
+    fontWeight: 500,
+    border: "none",
+    background: "transparent",
+    cursor: disabled ? "not-allowed" : "pointer",
+    opacity: disabled ? 0.45 : 1,
+    transition: "background 80ms, color 80ms",
+    color: disabled
+      ? "var(--text-disabled)"
+      : destructive
+      ? "var(--text-secondary)"
+      : accent
+      ? "var(--brand-teal)"
+      : "var(--text-secondary)",
+  };
 
   return (
     <button
@@ -150,7 +170,32 @@ function ToolbarButton({
       onClick={onClick}
       disabled={disabled}
       title={label}
-      className={classes}
+      style={base}
+      onMouseEnter={(e) => {
+        if (disabled) return;
+        const el = e.currentTarget;
+        if (destructive) {
+          el.style.background = "rgba(220,38,38,0.09)";
+          el.style.color = "var(--color-error)";
+        } else if (accent) {
+          el.style.background = "rgba(45,189,182,0.10)";
+        } else {
+          el.style.background = "var(--bg-hover)";
+          el.style.color = "var(--text-primary)";
+        }
+      }}
+      onMouseLeave={(e) => {
+        if (disabled) return;
+        const el = e.currentTarget;
+        el.style.background = "transparent";
+        el.style.color = disabled
+          ? "var(--text-disabled)"
+          : destructive
+          ? "var(--text-secondary)"
+          : accent
+          ? "var(--brand-teal)"
+          : "var(--text-secondary)";
+      }}
     >
       {icon}
       <span className="hidden sm:inline">{label}</span>
@@ -159,5 +204,10 @@ function ToolbarButton({
 }
 
 function Divider() {
-  return <div className="mx-0.5 h-4 w-px bg-slate-300" />;
+  return (
+    <div
+      className="mx-0.5 h-4 w-px"
+      style={{ background: "var(--border-default)" }}
+    />
+  );
 }

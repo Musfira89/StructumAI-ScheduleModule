@@ -67,10 +67,13 @@ function GanttRowInner({
           style={{
             width: MILESTONE_SIZE,
             height: MILESTONE_SIZE,
-            transform: `rotate(45deg) ${isSelected ? "scale(1.25)" : ""}`,
+            // Only rotate — Tailwind scale-125 handles the selected scale.
+            // Previously both scale-125 class AND inline scale(1.25) were
+            // applied simultaneously, compounding to 1.5625×.
+            transform: "rotate(45deg)",
             background: isCritical
-              ? "var(--color-critical, #e53e3e)"
-              : "var(--color-milestone, #0d4d4d)",
+              ? "var(--gantt-critical, #e53e3e)"
+              : "var(--gantt-milestone, #ECC94B)",
             borderRadius: 2,
             boxShadow: isSelected
               ? "0 0 0 3px rgba(45,189,182,0.4)"
@@ -110,8 +113,8 @@ function GanttRowInner({
           className="relative h-full w-full"
           style={{
             background: isCritical
-              ? "var(--color-critical, #e53e3e)"
-              : "var(--color-summary-bar, #0d4d4d)",
+              ? "var(--gantt-critical, #e53e3e)"
+              : "var(--gantt-summary, #2DBDB6)",
             borderRadius: 1,
             boxShadow: isSelected
               ? "0 0 0 2px rgba(45,189,182,0.5)"
@@ -137,9 +140,9 @@ function GanttRowInner({
             left: 0,
             bottom: -4,
             width: 0, height: 0,
-            borderLeft: `5px solid ${isCritical ? "var(--color-critical, #e53e3e)" : "var(--color-summary-bar, #0d4d4d)"}`,
+            borderLeft: `5px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
             borderRight: "5px solid transparent",
-            borderTop: `4px solid ${isCritical ? "var(--color-critical, #e53e3e)" : "var(--color-summary-bar, #0d4d4d)"}`,
+            borderTop: `4px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
           }}
         />
         {/* Right ear */}
@@ -149,9 +152,9 @@ function GanttRowInner({
             right: 0,
             bottom: -4,
             width: 0, height: 0,
-            borderRight: `5px solid ${isCritical ? "var(--color-critical, #e53e3e)" : "var(--color-summary-bar, #0d4d4d)"}`,
+            borderRight: `5px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
             borderLeft: "5px solid transparent",
-            borderTop: `4px solid ${isCritical ? "var(--color-critical, #e53e3e)" : "var(--color-summary-bar, #0d4d4d)"}`,
+            borderTop: `4px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
           }}
         />
       </div>
@@ -177,8 +180,8 @@ function GanttRowInner({
         className="relative h-full w-full overflow-hidden"
         style={{
           background: isCritical
-            ? "linear-gradient(180deg, #ef5350 0%, #e53e3e 100%)"
-            : "linear-gradient(180deg, #3ecec8 0%, #2dbdb6 100%)",
+            ? "linear-gradient(180deg, var(--gantt-critical-hover, #FC8181) 0%, var(--gantt-critical, #F56565) 100%)"
+            : "linear-gradient(180deg, var(--gantt-bar-hover, #35D1C9) 0%, var(--gantt-bar, #2DBDB6) 100%)",
           borderRadius: 4,
           boxShadow: isSelected
             ? "0 0 0 2px rgba(45,189,182,0.6), 0 2px 8px rgba(0,0,0,0.15)"
@@ -256,9 +259,14 @@ function GanttRowInner({
 }
 
 export const GanttRow = memo(GanttRowInner, (prev, next) => {
+  // isCritical and hasChildren must be checked — they can change without
+  // the task object reference changing (engine writes them to the store
+  // separately from the task entity itself).
   return (
     prev.task === next.task &&
     prev.isSelected === next.isSelected &&
+    prev.isCritical === next.isCritical &&
+    prev.hasChildren === next.hasChildren &&
     prev.pxPerDay === next.pxPerDay &&
     prev.dateRange === next.dateRange
   );
