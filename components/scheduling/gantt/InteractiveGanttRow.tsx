@@ -52,10 +52,73 @@ interface InteractiveGanttRowProps {
   hasChildren: boolean;
   dragState: DragState | null;
   isConnectorDragging: boolean;
+  /** Whether Saturday is a working day in the schedule's default calendar */
+  calSatWorking?: boolean;
+  /** Whether Sunday is a working day in the schedule's default calendar */
+  calSunWorking?: boolean;
   onSelect: () => void;
   onDragStart: (taskUid: string, mode: DragMode, startX: number) => void;
   onConnectorDragStart: (taskUid: string, edge: "start" | "finish", clientX: number, clientY: number) => void;
   onConnectorDrop: (targetTaskUid: string, targetEdge: "start" | "finish") => void;
+}
+
+// ── Non-working day segment helper ───────────────────────────────
+// Returns true if the given date's day-of-week is a working day given
+// the calendar's sat/sun flags AND any per-task overrides.
+function isDayWorking(
+  date: Date,
+  calSatWorking: boolean,
+  calSunWorking: boolean,
+  task: Task
+): boolean {
+  const dow = date.getDay();
+  if (dow === 6) { // Saturday
+    return calSatWorking || Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+  }
+  if (dow === 0) { // Sunday
+    return calSunWorking || Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+  }
+  return true; // Mon–Fri
+}
+
+// Builds a list of contiguous segments across the bar's date range.
+// Each segment has a pixel offset from barLeft, a pixel width, and
+// whether it represents working or non-working time.
+function buildBarSegments(
+  startDate: Date,
+  finishDate: Date,
+  barLeft: number,
+  pxPerDay: number,
+  refStart: Date,
+  calSatWorking: boolean,
+  calSunWorking: boolean,
+  task: Task
+): Array<{ relX: number; w: number; isWorking: boolean }> {
+  const MS_PER_DAY = 86_400_000;
+  const startMs = startDate.getTime();
+  const finishMs = finishDate.getTime();
+  const totalDays = Math.max(1, Math.ceil((finishMs - startMs) / MS_PER_DAY));
+
+  const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
+  let segRelStart = 0;
+  let segWorking = isDayWorking(startDate, calSatWorking, calSunWorking, task);
+
+  for (let i = 1; i <= totalDays; i++) {
+    const dayDate = new Date(startMs + i * MS_PER_DAY);
+    const isLast = i === totalDays;
+    const isWorking = isLast ? segWorking : isDayWorking(dayDate, calSatWorking, calSunWorking, task);
+
+    if (isWorking !== segWorking || isLast) {
+      const segEndDate = isLast ? finishDate : dayDate;
+      const segRelEnd =
+        ((segEndDate.getTime() - startDate.getTime()) / MS_PER_DAY) * pxPerDay;
+      segments.push({ relX: segRelStart, w: Math.max(segRelEnd - segRelStart, 1), isWorking: segWorking });
+      segRelStart = segRelEnd;
+      segWorking = isWorking;
+    }
+  }
+
+  return segments;
 }
 
 function InteractiveGanttRowInner({
@@ -67,6 +130,8 @@ function InteractiveGanttRowInner({
   hasChildren,
   dragState,
   isConnectorDragging,
+  calSatWorking = false,
+  calSunWorking = false,
   onSelect,
   onDragStart,
   onConnectorDragStart,
@@ -332,6 +397,26 @@ function InteractiveGanttRowInner({
   const estimatedLabelWidth = labelText.length * 6.2 + 16; // rough px estimate
   const showLabelInside = barWidth >= estimatedLabelWidth;
 
+  // Non-working day segmentation: only needed when calendar has non-working
+  // weekend days and the task itself doesn't override both days.
+  const effectiveSatWorking =
+    calSatWorking || Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+  const effectiveSunWorking =
+    calSunWorking || Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+  const needsSegmentation = !isDragging && (!effectiveSatWorking || !effectiveSunWorking);
+
+  const barSegments = needsSegmentation
+    ? buildBarSegments(startDate, finishDate, barLeft, pxPerDay, dateRange.refStart, calSatWorking, calSunWorking, task)
+    : null;
+
+  // Determine the fill color (resolved once, used across segments)
+  const fillColor = hovered && !isDragging ? barHoverColor : barColor;
+  const barBoxShadow = isDragging
+    ? "0 4px 16px rgba(0,0,0,0.3)"
+    : isSelected
+    ? "0 0 0 2px rgba(45,189,182,0.4), 0 4px 12px rgba(0,0,0,0.2)"
+    : "0 1px 4px rgba(0,0,0,0.15)";
+
   return (
     <div
       className={`absolute select-none ${isDragging ? "z-30" : isSelected ? "z-10" : ""}`}
@@ -347,43 +432,102 @@ function InteractiveGanttRowInner({
       onMouseLeave={() => setHovered(false)}
       title={tooltip}
     >
-      {/* Bar body */}
-      <div
-        className="relative h-full w-full overflow-hidden"
-        style={{
-          background: hovered && !isDragging ? barHoverColor : barColor,
-          borderRadius: 4,
-          boxShadow: isDragging
-            ? "0 4px 16px rgba(0,0,0,0.3)"
-            : isSelected
-            ? `0 0 0 2px rgba(45,189,182,0.4), 0 4px 12px rgba(0,0,0,0.2)`
-            : "0 1px 4px rgba(0,0,0,0.15)",
-          cursor: isDragging ? "grabbing" : "grab",
-          transition: isDragging ? "none" : "background 0.15s ease, box-shadow 0.15s ease",
-          opacity: isDragging ? 0.92 : 1,
-        }}
-      >
-        {/* Progress fill — darker overlay from left */}
-        {progressWidth > 0 && (
-          <div
-            className="absolute left-0 top-0 h-full"
-            style={{
-              width: progressWidth,
-              background: "rgba(0,0,0,0.22)",
-              borderRadius: "4px 0 0 4px",
-            }}
-          />
-        )}
+      {/* ── Segmented bar (working day gaps) ─────────────────── */}
+      {barSegments ? (
+        barSegments.map((seg, idx) =>
+          seg.isWorking ? (
+            /* Working segment — solid filled bar */
+            <div
+              key={idx}
+              className="absolute"
+              style={{
+                left: seg.relX,
+                top: 0,
+                width: Math.max(seg.w, 2),
+                height: BAR_HEIGHT,
+                background: fillColor,
+                borderRadius:
+                  idx === 0 && barSegments[barSegments.length - 1] === seg
+                    ? 4 // only segment
+                    : idx === 0
+                    ? "4px 0 0 4px"
+                    : idx === barSegments.length - 1
+                    ? "0 4px 4px 0"
+                    : 0,
+                boxShadow: idx === 0 ? barBoxShadow : "none",
+                opacity: isDragging ? 0.92 : 1,
+                cursor: isDragging ? "grabbing" : "grab",
+                transition: "background 0.15s ease",
+                // Progress fill: clip progress to this segment
+                ...(progressWidth > seg.relX && {
+                  overflow: "hidden",
+                }),
+              }}
+            >
+              {/* Progress fill within this segment */}
+              {progressWidth > seg.relX && (
+                <div
+                  className="absolute left-0 top-0 h-full"
+                  style={{
+                    width: Math.min(progressWidth - seg.relX, seg.w),
+                    background: "rgba(0,0,0,0.22)",
+                    borderRadius: "inherit",
+                  }}
+                />
+              )}
+            </div>
+          ) : (
+            /* Non-working gap — thin connector line at bar vertical center */
+            <div
+              key={idx}
+              className="absolute pointer-events-none"
+              style={{
+                left: seg.relX,
+                top: Math.floor(BAR_HEIGHT / 2) - 1,
+                width: Math.max(seg.w, 1),
+                height: 2,
+                background: fillColor,
+                opacity: 0.4,
+                borderRadius: 1,
+              }}
+            />
+          )
+        )
+      ) : (
+        /* ── Single continuous bar (no gaps needed) ──────────── */
+        <div
+          className="relative h-full w-full overflow-hidden"
+          style={{
+            background: fillColor,
+            borderRadius: 4,
+            boxShadow: barBoxShadow,
+            cursor: isDragging ? "grabbing" : "grab",
+            transition: isDragging ? "none" : "background 0.15s ease, box-shadow 0.15s ease",
+            opacity: isDragging ? 0.92 : 1,
+          }}
+        >
+          {/* Progress fill — darker overlay from left */}
+          {progressWidth > 0 && (
+            <div
+              className="absolute left-0 top-0 h-full"
+              style={{
+                width: progressWidth,
+                background: "rgba(0,0,0,0.22)",
+                borderRadius: "4px 0 0 4px",
+              }}
+            />
+          )}
+        </div>
+      )}
 
-        {/* Label INSIDE bar */}
-        {showLabelInside && (
-          <div className="absolute inset-0 flex items-center px-2">
-            <span className="truncate text-[10.5px] font-medium text-white drop-shadow-sm">
-              {labelText}
-            </span>
-          </div>
-        )}
-      </div>
+      {/* Label INSIDE bar — shown over the first working segment */}
+      {showLabelInside && (
+        <div className="pointer-events-none absolute inset-0 flex items-center px-2">
+          <span className="truncate text-[10.5px] font-medium text-white drop-shadow-sm">
+            {labelText}
+          </span>
+        </div>
+      )}
 
       {/* Label OUTSIDE bar (to the right) when bar is too narrow */}
       {!showLabelInside && (
@@ -543,6 +687,8 @@ export const InteractiveGanttRow = memo(InteractiveGanttRowInner, (prev, next) =
     prev.dateRange === next.dateRange &&
     prev.dragState === next.dragState &&
     prev.isConnectorDragging === next.isConnectorDragging &&
-    prev.hasChildren === next.hasChildren
+    prev.hasChildren === next.hasChildren &&
+    prev.calSatWorking === next.calSatWorking &&
+    prev.calSunWorking === next.calSunWorking
   );
 });

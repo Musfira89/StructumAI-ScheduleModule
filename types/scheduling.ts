@@ -150,8 +150,12 @@ export interface Task {
   responsible_company: string | null;
   is_long_lead: boolean;
   is_permit_inspection: boolean;
-  /** When true, this task treats weekends as working days regardless of calendar setting */
+  /** When true, this task treats both Saturday AND Sunday as working days (legacy — use sat_work_override / sun_work_override instead) */
   weekend_work_override: boolean;
+  /** When true, this task treats Saturday as a working day regardless of the calendar setting */
+  sat_work_override: boolean;
+  /** When true, this task treats Sunday as a working day regardless of the calendar setting */
+  sun_work_override: boolean;
 
   archived_at: string | null;
   created_at: string;
@@ -179,6 +183,8 @@ export type TaskCreate = Pick<Task, "name"> & {
   is_long_lead?: boolean;
   is_permit_inspection?: boolean;
   weekend_work_override?: boolean;
+  sat_work_override?: boolean;
+  sun_work_override?: boolean;
   /** Optional: insert after this task_uid for sort_order placement */
   insert_after?: string | null;
 };
@@ -212,6 +218,8 @@ export type TaskUpdate = Partial<
     | "is_long_lead"
     | "is_permit_inspection"
     | "weekend_work_override"
+    | "sat_work_override"
+    | "sun_work_override"
   >
 >;
 

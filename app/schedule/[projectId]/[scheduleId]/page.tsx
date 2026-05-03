@@ -4,13 +4,13 @@
 // SCHEDULE PAGE — /schedule/[projectId]/[scheduleId]
 // ═══════════════════════════════════════════════════════════════
 
-import { use, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FolderKanban, LayoutList, Loader2 } from "lucide-react";
-import { useSchedule } from "@/hooks/useSchedule";
+import { FolderKanban, LayoutList, Loader2, Pencil, Check, X } from "lucide-react";
+import { useSchedule, useUpdateSchedule } from "@/hooks/useSchedule";
 import { useTasks, useDependencies } from "@/hooks/useTasks";
 import { useCalendars } from "@/hooks/useCalendar";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
@@ -27,20 +27,84 @@ function isNotFoundError(err: unknown): boolean {
 
 export default function SchedulePage({ params }: PageProps) {
   const { projectId, scheduleId } = use(params);
-  const router         = useRouter();
-  const queryClient    = useQueryClient();
+  const router      = useRouter();
+  const queryClient = useQueryClient();
+
+  // ── Data queries ────────────────────────────────────────────
   const scheduleQuery  = useSchedule(projectId, scheduleId);
   const tasksQuery     = useTasks(projectId, scheduleId);
   const depsQuery      = useDependencies(projectId, scheduleId);
   const calendarsQuery = useCalendars(projectId);
 
-  // Hydration guard — same reasoning as the list page. Until the cache
-  // has had a chance to hydrate from sessionStorage, behave as though we
-  // are still loading so the SSR'd HTML and the first client render are
-  // identical.
+  // ── Hydration guard ─────────────────────────────────────────
+  // Until the cache has had a chance to hydrate from sessionStorage,
+  // behave as though we are still loading so the SSR'd HTML and the
+  // first client render are identical.
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
+  // ── Inline schedule name editing ─────────────────────────────
+  // ALL hooks must be declared unconditionally before any early
+  // return — this is required by the Rules of Hooks.
+  const updateScheduleMutation = useUpdateSchedule(projectId, scheduleId);
+  const [editingName, setEditingName] = useState(false);
+  const [nameValue, setNameValue]     = useState("");
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync the local name field whenever the server data arrives or changes.
+  // We only overwrite if the user is not actively editing to avoid clobbering
+  // in-flight keystrokes.
+  useEffect(() => {
+    if (scheduleQuery.data && !editingName) {
+      setNameValue(scheduleQuery.data.name);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduleQuery.data?.name]);
+
+  const startEditName = useCallback(() => {
+    setNameValue(scheduleQuery.data?.name ?? "");
+    setEditingName(true);
+    setTimeout(() => nameInputRef.current?.select(), 0);
+  }, [scheduleQuery.data?.name]);
+
+  const commitName = useCallback(() => {
+    const trimmed = nameValue.trim();
+    if (!trimmed) { setEditingName(false); return; }
+    if (trimmed === scheduleQuery.data?.name) { setEditingName(false); return; }
+    updateScheduleMutation.mutate({ name: trimmed });
+    setEditingName(false);
+  }, [nameValue, scheduleQuery.data?.name, updateScheduleMutation]);
+
+  const cancelName = useCallback(() => {
+    setNameValue(scheduleQuery.data?.name ?? "");
+    setEditingName(false);
+  }, [scheduleQuery.data?.name]);
+
+  // ── 404 redirect ─────────────────────────────────────────────
+  // If the schedule itself 404s (deleted, stale URL, JSON store reset),
+  // evict every cached query for that schedule so the failed entries
+  // don't get persisted to sessionStorage — otherwise the next load
+  // would replay the same 404s. Then bounce to the schedule list with
+  // a toast. The `redirected` ref makes this idempotent across the
+  // multiple renders that React commits during the redirect.
+  const scheduleNotFound = isNotFoundError(scheduleQuery.error);
+  const redirected = useRef(false);
+  useEffect(() => {
+    if (!scheduleNotFound || redirected.current) return;
+    redirected.current = true;
+    queryClient.removeQueries({ queryKey: ["schedule",      projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["tasks",         projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["dependencies",  projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["baseline",      projectId, scheduleId] });
+    queryClient.removeQueries({ queryKey: ["views",         projectId, scheduleId] });
+    queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+    toast.error("Schedule not found — it may have been deleted.", {
+      id: `sched-404-${scheduleId}`,
+    });
+    router.replace(`/schedule/${projectId}`);
+  }, [scheduleNotFound, projectId, scheduleId, queryClient, router]);
+
+  // ── Derived loading / error state ────────────────────────────
   const isLoading =
     !mounted                 ||
     scheduleQuery.isLoading  ||
@@ -54,37 +118,7 @@ export default function SchedulePage({ params }: PageProps) {
     depsQuery.error      ||
     calendarsQuery.error;
 
-  // If the schedule itself 404s (deleted, stale URL, JSON store reset),
-  // evict every cached query for that schedule so the failed entries
-  // don't get persisted to sessionStorage — otherwise the next load
-  // would replay the same 404s. Then bounce to the schedule list with
-  // a toast. The `redirected` ref makes this idempotent across the
-  // multiple renders that React commits during the redirect.
-  const scheduleNotFound = isNotFoundError(scheduleQuery.error);
-  const redirected = useRef(false);
-  useEffect(() => {
-    if (!scheduleNotFound || redirected.current) return;
-    redirected.current = true;
-    // Drop every cached query keyed off this schedule — they're either
-    // already a 404 or about to become one. Leaving them alive lets a
-    // stale Failed-State linger in sessionStorage and replay on the
-    // next visit. We also INVALIDATE the project's schedule list so
-    // that when the list page re-mounts on the redirect, it refetches
-    // the truth from the server (otherwise a previously-cached list
-    // could keep showing a row that no longer exists, which is what
-    // started this loop in the first place).
-    queryClient.removeQueries({ queryKey: ["schedule", projectId, scheduleId] });
-    queryClient.removeQueries({ queryKey: ["tasks", projectId, scheduleId] });
-    queryClient.removeQueries({ queryKey: ["dependencies", projectId, scheduleId] });
-    queryClient.removeQueries({ queryKey: ["baseline", projectId, scheduleId] });
-    queryClient.removeQueries({ queryKey: ["views", projectId, scheduleId] });
-    queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
-    toast.error("Schedule not found — it may have been deleted.", {
-      id: `sched-404-${scheduleId}`,
-    });
-    router.replace(`/schedule/${projectId}`);
-  }, [scheduleNotFound, projectId, scheduleId, queryClient, router]);
-
+  // ── Conditional renders (after all hooks) ────────────────────
   // While we redirect away from a 404'd schedule, render the same
   // loading shell rather than briefly flashing the error page.
   if (isLoading || scheduleNotFound) {
@@ -131,11 +165,13 @@ export default function SchedulePage({ params }: PageProps) {
     );
   }
 
-  const schedule       = scheduleQuery.data;
+  // Schedule is loaded — safe to read .data directly
+  const schedule        = scheduleQuery.data;
   const defaultCalendar = (calendarsQuery.data ?? []).find(
     (c) => c.id === schedule.default_calendar_id
   );
 
+  // ── Render ───────────────────────────────────────────────────
   return (
     <div className="scheduler-shell flex h-screen flex-col overflow-hidden">
 
@@ -163,7 +199,7 @@ export default function SchedulePage({ params }: PageProps) {
           </div>
         </div>
 
-        {/* Right — theme toggle + All Schedules link + current schedule badge */}
+        {/* Right — theme toggle + All Schedules link + editable schedule name */}
         <div className="flex items-center gap-2">
           <ThemeToggle />
           <Link
@@ -179,16 +215,81 @@ export default function SchedulePage({ params }: PageProps) {
             <LayoutList className="h-3 w-3 transition-transform group-hover:-translate-x-0.5" />
             All Schedules
           </Link>
-          <span
-            className="rounded px-2 py-1 font-mono text-[10px]"
-            style={{
-              background: "var(--bg-panel)",
-              color: "var(--text-primary)",
-              border: "1px solid var(--border-subtle)",
-            }}
-          >
-            {schedule.name}
-          </span>
+
+          {/* Schedule name — click pencil or double-click to rename */}
+          {editingName ? (
+            <div className="flex items-center gap-1">
+              <input
+                ref={nameInputRef}
+                value={nameValue}
+                onChange={(e) => setNameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitName();
+                  if (e.key === "Escape") cancelName();
+                }}
+                onBlur={commitName}
+                maxLength={80}
+                className="rounded border px-2 py-0.5 text-[12px] font-semibold outline-none"
+                style={{
+                  background: "var(--bg-input)",
+                  borderColor: "var(--brand-teal)",
+                  color: "var(--text-primary)",
+                  boxShadow: "0 0 0 2px rgba(45,189,182,0.18)",
+                  width: Math.max(120, nameValue.length * 8),
+                }}
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={commitName}
+                title="Save name"
+                className="flex h-6 w-6 items-center justify-center rounded"
+                style={{ color: "var(--brand-teal)" }}
+              >
+                <Check className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={cancelName}
+                title="Cancel"
+                className="flex h-6 w-6 items-center justify-center rounded"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="group flex items-center gap-1.5">
+              <button
+                type="button"
+                onDoubleClick={startEditName}
+                title="Double-click to rename schedule"
+                className="rounded px-2 py-1 text-[12px] font-semibold transition-colors group-hover:border-[var(--brand-teal)]"
+                style={{
+                  background: "var(--bg-panel)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-subtle)",
+                  maxWidth: 200,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {schedule.name}
+              </button>
+              <button
+                type="button"
+                onClick={startEditName}
+                title="Rename schedule"
+                className="flex h-6 w-6 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100"
+                style={{ color: "var(--text-tertiary)" }}
+                onMouseEnter={(e) => (e.currentTarget.style.color = "var(--brand-teal)")}
+                onMouseLeave={(e) => (e.currentTarget.style.color = "var(--text-tertiary)")}
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
 
       </header>

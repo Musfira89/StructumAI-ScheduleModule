@@ -18,6 +18,7 @@ import {
 import { SchedulingError } from "@/lib/scheduling-error";
 import { tasksRepository } from "@/services/repositories/tasks.repository";
 import { schedulesRepository } from "@/services/repositories/schedules.repository";
+import { dependenciesRepository } from "@/services/repositories/dependencies.repository";
 import { syncPredecessorString } from "@/services/predecessor-sync.service";
 
 const predecessorUpdateSchema = z.object({
@@ -46,6 +47,11 @@ export const predecessorEditController = {
 
       const result = await syncPredecessorString(taskUid, predecessors);
 
+      // Return the complete current dependency list for this schedule so the
+      // client can replace its cache in one shot — no merging logic needed
+      // on the front end, and lag values (like -4d) are guaranteed to be fresh.
+      const dependencies = await dependenciesRepository.findBySchedule(scheduleId);
+
       return apiSuccess(
         {
           created: result.created,
@@ -53,6 +59,7 @@ export const predecessorEditController = {
           deleted: result.deleted,
           patches: result.patches,
           affected_task_uids: result.affected_task_uids,
+          dependencies,
         },
         `Predecessors synced (${result.created.length} created, ${result.updated.length} updated, ${result.deleted.length} deleted)`
       );

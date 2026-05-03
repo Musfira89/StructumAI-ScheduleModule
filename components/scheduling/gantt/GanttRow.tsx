@@ -13,7 +13,8 @@ import { dateToX, type GanttDateRange } from "@/lib/gantt/timescale";
 
 const BAR_TOP_OFFSET = 5;
 const BAR_HEIGHT = 22;
-const SUMMARY_HEIGHT = 8;
+// Thinner MS-Project style summary bar: 4px solid beam with arrow ears
+const SUMMARY_HEIGHT = 4;
 const MILESTONE_SIZE = 14;
 
 interface GanttRowProps {

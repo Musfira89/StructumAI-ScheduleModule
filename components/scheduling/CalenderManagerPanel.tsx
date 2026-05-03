@@ -40,6 +40,8 @@ interface CalendarManagerPanelProps {
   scheduleDefaultCalendarId: string | null | undefined;
   onSetScheduleDefault: (calendarId: string) => void;
   onClose: () => void;
+  /** Called after a calendar is successfully saved — used by the workspace to trigger schedule recalculation */
+  onCalendarSaved?: () => void;
 }
 
 interface CalendarDraft {
@@ -58,6 +60,7 @@ export function CalendarManagerPanel({
   scheduleDefaultCalendarId,
   onSetScheduleDefault,
   onClose,
+  onCalendarSaved,
 }: CalendarManagerPanelProps) {
   const createCalendar = useCreateCalendar(projectId);
   const updateCalendar = useUpdateCalendar(projectId);
@@ -501,10 +504,10 @@ export function CalendarManagerPanel({
                   type="button"
                   disabled={saveDisabled}
                   onClick={() =>
-                    updateCalendar.mutate({
-                      calendarId: selectedCalendar.id,
-                      patch: draft,
-                    })
+                    updateCalendar.mutate(
+                      { calendarId: selectedCalendar.id, patch: draft },
+                      { onSuccess: () => onCalendarSaved?.() }
+                    )
                   }
                   className="scheduler-btn scheduler-btn-active h-8 rounded-md px-4 text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
                 >

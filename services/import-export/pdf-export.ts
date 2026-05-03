@@ -214,9 +214,6 @@ export interface SchedulePdfInput {
  */
 export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer> {
   // Switch the module-level COLOR palette before any drawing functions run.
-  // This is intentionally a module-level mutation (not passed as a parameter
-  // through every helper) to keep the drawing call-sites clean. PDF rendering
-  // is synchronous and single-threaded on the server, so there is no race.
   COLOR = input.lightMode ? LIGHT_COLOR : DARK_COLOR;
 
   const allRows = buildFlatRows(input.tasks);
@@ -245,23 +242,17 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     doc.on("error", reject);
   });
 
-  // Layout
+  // ── Shared layout constants ───────────────────────────────────
   const contentLeft   = MARGIN.left;
   const contentTop    = MARGIN.top;
   const contentRight  = PAGE.width - MARGIN.right;
   const contentBottom = PAGE.height - MARGIN.bottom;
 
-  const tableLeft = contentLeft;
+  const tableLeft  = contentLeft;
   const tableRight = tableLeft + TABLE_WIDTH;
   const ganttLeft  = tableRight;
   const ganttRight = contentRight;
   const ganttWidth = ganttRight - ganttLeft;
-
-  const dateRange = computeRange(
-    rows,
-    input.schedule.project_start_date,
-    ganttWidth
-  );
 
   const headerBottom    = contentTop + HEADER_HEIGHT;
   const timescaleTop    = headerBottom + HEADER_GAP;
@@ -269,87 +260,117 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
   const rowsTop         = timescaleBottom;
   const rowsBottomMax   = contentBottom - FOOTER_HEIGHT;
   const rowsPerPage     = Math.max(1, Math.floor((rowsBottomMax - rowsTop) / ROW_HEIGHT));
-  const totalPages      = Math.max(1, Math.ceil(rows.length / rowsPerPage));
 
-  for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+  // ── Full-project overview range (used for page 1) ─────────────
+  const fullRange = computeRange(rows, input.schedule.project_start_date, ganttWidth);
+
+  // ── Day-by-day slice pages ────────────────────────────────────
+  // Each slice page covers DAYS_PER_SLICE calendar days of the full
+  // project timeline. The zoom level is set so individual days are
+  // visible. Every task that starts or is in-progress during the
+  // slice is shown; the gantt is clipped to the slice window.
+  const DAYS_PER_SLICE = 14; // 2-week windows
+  const totalProjectDays = fullRange.totalDays;
+  const sliceCount = Math.ceil(totalProjectDays / DAYS_PER_SLICE);
+
+  // Pixel-per-day for the zoomed slice pages (fills ganttWidth with DAYS_PER_SLICE days)
+  const slicePxPerDay = ganttWidth / DAYS_PER_SLICE;
+
+  // Total page count: 1 overview + N row-overflow pages + M slice pages
+  const overviewPageCount = Math.max(1, Math.ceil(rows.length / rowsPerPage));
+  const totalPages = overviewPageCount + sliceCount;
+
+  // ── Helper: render one full page layout ──────────────────────
+  function renderPage(
+    pageIdx: number,         // 0-based global index
+    displayPage: number,     // 1-based display number
+    pageRows: Task[],
+    range: DateRange,
+    pageTitle?: string       // optional subtitle for slice pages
+  ) {
     if (pageIdx > 0) doc.addPage({ size: [PAGE.width, PAGE.height], margin: 0 });
-
-    // Fill the entire page with the dark editor background BEFORE
-    // anything else — otherwise PDF readers paint white through any
-    // gap and the result looks like the broken first version.
     doc.rect(0, 0, PAGE.width, PAGE.height).fill(COLOR.pageBg);
 
-    const pageRows = rows.slice(pageIdx * rowsPerPage, (pageIdx + 1) * rowsPerPage);
-    // Body bottom for THIS page: just below the last row, NOT the
-    // bottom of the page area. This is what gives us the clean empty
-    // space at the bottom — weekend shading, today line, and gantt
-    // grid lines all stop at `contentBottomY` instead of running all
-    // the way down to the footer.
     const contentBottomY = rowsTop + pageRows.length * ROW_HEIGHT;
 
-    drawHeader(doc, input.schedule, pageIdx + 1, totalPages, contentLeft, contentTop, contentRight);
+    drawHeader(doc, input.schedule, displayPage, totalPages, contentLeft, contentTop, contentRight, pageTitle);
     drawTimescaleAndShading(
-      doc,
-      ganttLeft,
-      timescaleTop,
-      ganttRight,
-      contentBottomY,
-      timescaleBottom,
-      dateRange,
-      input.calendar ?? null
+      doc, ganttLeft, timescaleTop, ganttRight, contentBottomY, timescaleBottom,
+      range, input.calendar ?? null
     );
     drawTableHeader(doc, tableLeft, timescaleTop, timescaleBottom);
-    drawTodayLine(
-      doc,
-      ganttLeft,
-      timescaleBottom,
-      contentBottomY,
-      dateRange
-    );
-
+    drawTodayLine(doc, ganttLeft, timescaleBottom, contentBottomY, range);
     drawRows(
-      doc,
-      pageRows,
-      input.tasks,
-      input.dependencies,
-      tableLeft,
-      ganttLeft,
-      ganttRight,
-      rowsTop,
-      ROW_HEIGHT,
-      dateRange,
-      input.hoursPerDay,
-      input.showCriticalPath ?? false
+      doc, pageRows, input.tasks, input.dependencies,
+      tableLeft, ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
+      range, input.hoursPerDay, input.showCriticalPath ?? false
     );
-
-    // Dependency arrows are drawn AFTER the bars so they sit on top
-    // of the gantt and underneath the bar labels. Only arrows whose
-    // both endpoints land on this page are drawn — splitting an
-    // arrow across pages produces noise more than information.
     drawDependencyArrows(
-      doc,
-      pageRows,
-      input.dependencies,
-      ganttLeft,
-      ganttRight,
-      rowsTop,
-      ROW_HEIGHT,
-      dateRange,
-      input.showCriticalPath ?? false
+      doc, pageRows, input.dependencies,
+      ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
+      range, input.showCriticalPath ?? false
     );
+    drawFooter(doc, contentLeft, contentRight, contentBottom - FOOTER_HEIGHT, displayPage, totalPages);
+  }
 
-    drawFooter(
-      doc,
-      contentLeft,
-      contentRight,
-      contentBottom - FOOTER_HEIGHT,
-      pageIdx + 1,
-      totalPages
-    );
+  // ── Page 1…N: Overview (all tasks, full timeline) ─────────────
+  for (let p = 0; p < overviewPageCount; p++) {
+    const pageRows = rows.slice(p * rowsPerPage, (p + 1) * rowsPerPage);
+    const subtitle = overviewPageCount > 1
+      ? `Overview — part ${p + 1} of ${overviewPageCount}`
+      : "Full Schedule Overview";
+    renderPage(p, p + 1, pageRows.map(t => t), fullRange, subtitle);
+  }
+
+  // ── Page N+1…end: Day-by-day slices ──────────────────────────
+  for (let s = 0; s < sliceCount; s++) {
+    const sliceStartOffset = s * DAYS_PER_SLICE;
+    const sliceEndOffset   = Math.min(sliceStartOffset + DAYS_PER_SLICE, totalProjectDays);
+
+    const sliceStart = new Date(fullRange.refStart);
+    sliceStart.setDate(sliceStart.getDate() + sliceStartOffset);
+    sliceStart.setHours(0, 0, 0, 0);
+
+    const sliceEnd = new Date(fullRange.refStart);
+    sliceEnd.setDate(sliceEnd.getDate() + sliceEndOffset);
+    sliceEnd.setHours(23, 59, 59, 999);
+
+    // Tasks visible in this slice: any task that overlaps the window
+    const sliceRows = rows.filter((t) => {
+      if (!t.start_at && !t.finish_at) return false;
+      const ts = t.start_at ? new Date(t.start_at) : new Date(t.finish_at!);
+      const tf = t.finish_at ? new Date(t.finish_at) : ts;
+      return ts <= sliceEnd && tf >= sliceStart;
+    });
+
+    const sliceRange: DateRange = {
+      refStart:  sliceStart,
+      refEnd:    sliceEnd,
+      pxPerDay:  slicePxPerDay,
+      totalDays: DAYS_PER_SLICE,
+    };
+
+    const sliceLabel = formatSliceLabel(sliceStart, sliceEnd);
+    const pageNum = overviewPageCount + s + 1;
+
+    // Paginate slice rows if there are more than fit on one page
+    const slicePageCount = Math.max(1, Math.ceil(sliceRows.length / rowsPerPage));
+    for (let sp = 0; sp < slicePageCount; sp++) {
+      const pageRows = sliceRows.slice(sp * rowsPerPage, (sp + 1) * rowsPerPage);
+      const subtitle = `${sliceLabel}${slicePageCount > 1 ? ` — part ${sp + 1}` : ""}`;
+      const globalPageIdx = overviewPageCount + s * slicePageCount + sp;
+      renderPage(globalPageIdx, overviewPageCount + s + 1, pageRows, sliceRange, subtitle);
+    }
   }
 
   doc.end();
   return finished;
+}
+
+function formatSliceLabel(start: Date, end: Date): string {
+  const fmt = (d: Date) =>
+    `${MONTHS_SHORT[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  return `${fmt(start)} – ${fmt(end)}`;
 }
 
 // ── Drawing helpers ──────────────────────────────────────────────────
@@ -361,7 +382,8 @@ function drawHeader(
   totalPages: number,
   left: number,
   top: number,
-  right: number
+  right: number,
+  subtitle?: string
 ) {
   const height = HEADER_HEIGHT;
   // Header background
@@ -381,17 +403,16 @@ function drawHeader(
     .fontSize(13)
     .text(schedule.name, left + 10, top + 7, { width: right - left - 160, lineBreak: false });
 
-  // Subtitle row
+  // Subtitle row — shows page label OR slice date range
+  const subtitleText = subtitle
+    ? `${subtitle}   ·   Page ${page} of ${totalPages}   ·   Generated ${fmtShortDate(new Date().toISOString())}`
+    : `Project start: ${fmtShortDate(schedule.project_start_date)}   ·   Generated ${fmtShortDate(new Date().toISOString())}   ·   Page ${page} of ${totalPages}`;
+
   doc
     .font("Helvetica")
     .fontSize(7.5)
     .fillColor(COLOR.textMuted)
-    .text(
-      `Project start: ${fmtShortDate(schedule.project_start_date)}   ·   Generated ${fmtShortDate(new Date().toISOString())}   ·   Page ${page} of ${totalPages}`,
-      left + 10,
-      top + 24,
-      { width: right - left - 20, lineBreak: false }
-    );
+    .text(subtitleText, left + 10, top + 24, { width: right - left - 20, lineBreak: false });
 
   // Bottom separator
   doc
@@ -563,6 +584,39 @@ function drawTimescaleAndShading(
       }
     }
     weekCursor.setDate(weekCursor.getDate() + 7);
+  }
+
+  // ── Individual day lines (only when pxPerDay is large enough to be readable) ──
+  // At ≥20px/day, draw a light vertical line for every day. This gives the
+  // day-by-day slice pages the same grid appearance as the web Gantt.
+  if (range.pxPerDay >= 20) {
+    const dayCursor = new Date(range.refStart);
+    dayCursor.setHours(0, 0, 0, 0);
+    for (let di = 0; di < range.totalDays; di++) {
+      const dx = left + di * range.pxPerDay;
+      if (dx <= left) { dayCursor.setDate(dayCursor.getDate() + 1); continue; }
+      if (dx >= right) break;
+      const dow = dayCursor.getDay();
+      // Draw the date number in the minor timescale row
+      const dayLabel = String(dayCursor.getDate());
+      doc
+        .font("Helvetica")
+        .fontSize(6.5)
+        .fillColor(dow === 0 || dow === 6 ? COLOR.textMuted : COLOR.text)
+        .text(dayLabel, dx + 2, headerBottom + TIMESCALE_MAJOR_HEIGHT + 4, {
+          width: range.pxPerDay - 4,
+          align: "left",
+          lineBreak: false,
+        });
+      // Thin vertical day divider
+      doc
+        .strokeColor(COLOR.border)
+        .lineWidth(0.2)
+        .moveTo(dx, headerBottom + TIMESCALE_MAJOR_HEIGHT)
+        .lineTo(dx, bodyBottom)
+        .stroke();
+      dayCursor.setDate(dayCursor.getDate() + 1);
+    }
   }
 
   // Bottom border below timescale

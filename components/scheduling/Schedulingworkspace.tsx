@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  ArrowUpDown,
   CalendarDays,
   ChevronDown,
   FileText,
@@ -59,6 +60,8 @@ import {
   useCreateTask,
   useDeleteTask,
   useDeleteTasks,
+  useReorderTasksByDate,
+  useRecalculateSchedule,
 } from "@/hooks/useTasks";
 import {
   useCreateDependency,
@@ -501,6 +504,11 @@ export function SchedulingWorkspace({
   calendar,
   hoursPerDay = 8,
 }: WorkspaceProps) {
+  // Derive working-day flags from the default calendar's workweek so we can
+  // pass them down to each Gantt row for non-working-day gap rendering.
+  const calSatWorking = (calendar?.workweek?.sat?.length ?? 0) > 0;
+  const calSunWorking = (calendar?.workweek?.sun?.length ?? 0) > 0;
+
   const tasks = useTaskStore((s) => s.tasks) ?? [];
   const taskMap = useTaskStore((s) => s.taskMap) ?? new Map();
   const schedule = useScheduleStore((s) => s.schedule);
@@ -534,6 +542,8 @@ export function SchedulingWorkspace({
   const createTaskMutation = useCreateTask(projectId, scheduleId);
   const deleteTaskMutation = useDeleteTask(projectId, scheduleId);
   const deleteTasksMutation = useDeleteTasks(projectId, scheduleId);
+  const reorderByDateMutation = useReorderTasksByDate(projectId, scheduleId);
+  const recalculateMutation   = useRecalculateSchedule(projectId, scheduleId);
   const createDepMutation = useCreateDependency(projectId, scheduleId);
   const updateDepMutation = useUpdateDependency(projectId, scheduleId);
   const deleteDepMutation = useDeleteDependency(projectId, scheduleId);
@@ -1111,6 +1121,60 @@ export function SchedulingWorkspace({
       setGanttViewportWidth(gantt.clientWidth);
     }
   }, [handleGanttScroll]);
+
+  // ── Right-click / middle-click drag to pan the Gantt horizontally ──
+  // Uses pointer events so it works on touch-enabled stylus devices too.
+  // We capture the pointer so fast drags don't lose tracking when the
+  // cursor briefly leaves the element. The context-menu is suppressed
+  // only when a meaningful drag occurred (>4px) so right-click → context
+  // menu on bars still works normally when the user just clicks.
+  const ganttPanRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+    dragged: boolean;
+  } | null>(null);
+
+  const handleGanttPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    // button 1 = middle-click, button 2 = right-click
+    if (e.button !== 1 && e.button !== 2) return;
+    const gantt = ganttBodyRef.current;
+    if (!gantt) return;
+    e.preventDefault();
+    ganttPanRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startScrollLeft: gantt.scrollLeft,
+      dragged: false,
+    };
+    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+    (e.currentTarget as HTMLDivElement).style.cursor = "grabbing";
+  }, []);
+
+  const handleGanttPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const pan = ganttPanRef.current;
+    if (!pan || pan.pointerId !== e.pointerId) return;
+    const dx = e.clientX - pan.startX;
+    if (Math.abs(dx) > 4) pan.dragged = true;
+    const gantt = ganttBodyRef.current;
+    if (gantt) gantt.scrollLeft = pan.startScrollLeft - dx;
+  }, []);
+
+  const handleGanttPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const pan = ganttPanRef.current;
+    if (!pan || pan.pointerId !== e.pointerId) return;
+    (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+    (e.currentTarget as HTMLDivElement).style.cursor = "";
+    ganttPanRef.current = null;
+  }, []);
+
+  const handleGanttContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    // Only suppress browser context menu when a real drag occurred —
+    // a plain right-click (no drag) still shows the native menu.
+    if (ganttPanRef.current?.dragged) {
+      e.preventDefault();
+    }
+  }, []);
 
   // ── Column widths ──────────────────────────────────────────
   const [columnWidths, setColumnWidths] = useState<Record<ColumnField, number>>(
@@ -1981,6 +2045,17 @@ export function SchedulingWorkspace({
     [updateTaskMutation, closeRowMenu]
   );
 
+  const setTaskInspection = useCallback(
+    (task: Task) => {
+      updateTaskMutation.mutate({
+        taskUid: task.task_uid,
+        patch: { is_permit_inspection: true },
+      });
+      closeRowMenu();
+    },
+    [updateTaskMutation, closeRowMenu]
+  );
+
   /** Collect all descendant task_uids of a given parent. */
   const getDescendantUids = useCallback(
     (parentUid: string): string[] => {
@@ -2104,6 +2179,7 @@ export function SchedulingWorkspace({
       scheduleDefaultCalendarId={schedule?.default_calendar_id}
       onSetScheduleDefault={handleSetScheduleDefaultCalendar}
       onClose={closeSidePanels}
+      onCalendarSaved={() => recalculateMutation.mutate()}
     />
   ) : detailsPanelOpen && selectedTask ? (
     <TaskDetailsPanel
@@ -2184,6 +2260,21 @@ export function SchedulingWorkspace({
                     ? `Delete (${selectedTaskUids.length})`
                     : "Delete"}
                 </span>
+              </button>
+            </div>
+
+            <div className="scheduler-separator" />
+
+            <div className="scheduler-toolbar-cluster">
+              <button
+                type="button"
+                onClick={() => reorderByDateMutation.mutate()}
+                disabled={reorderByDateMutation.isPending || tasks.length === 0}
+                className="scheduler-toolbar-btn"
+                title="Reorder all tasks chronologically by start date, respecting hierarchy"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                <span>Sort by Date</span>
               </button>
             </div>
 
@@ -2890,6 +2981,10 @@ export function SchedulingWorkspace({
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
             onScroll={handleGanttScrollAll}
+            onPointerDown={handleGanttPointerDown}
+            onPointerMove={handleGanttPointerMove}
+            onPointerUp={handleGanttPointerUp}
+            onContextMenu={handleGanttContextMenu}
           >
             <div
               className="relative"
@@ -3011,6 +3106,8 @@ export function SchedulingWorkspace({
                           : null
                       }
                       isConnectorDragging={isConnectorDragging}
+                      calSatWorking={calSatWorking}
+                      calSunWorking={calSunWorking}
                       onSelect={() =>
                         selectAndRevealTask(row.task.task_uid, false)
                       }
@@ -3246,6 +3343,7 @@ export function SchedulingWorkspace({
             closeRowMenu();
           }}
           onSetMilestone={() => setTaskMilestone(rowMenu.task)}
+          onSetInspection={() => setTaskInspection(rowMenu.task)}
           onClose={closeRowMenu}
         />
       )}
@@ -3495,6 +3593,7 @@ function GridRowContextMenu({
   onInsertBelow,
   onDelete,
   onSetMilestone,
+  onSetInspection,
   onClose,
 }: {
   x: number;
@@ -3506,6 +3605,7 @@ function GridRowContextMenu({
   onInsertBelow: () => void;
   onDelete: () => void;
   onSetMilestone: () => void;
+  onSetInspection: () => void;
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -3571,9 +3671,20 @@ function GridRowContextMenu({
       <button className={itemClass} onClick={onOutdent}>
         Outdent
       </button>
+      <div
+        className="my-1 mx-2"
+        style={{ height: 1, background: "var(--sched-border)" }}
+      />
       <button className={itemClass} onClick={onSetMilestone}>
-        Set Milestone
+        {task.is_milestone ? "✦ Milestone (active)" : "Set as Milestone"}
       </button>
+      <button className={itemClass} onClick={onSetInspection}>
+        {task.is_permit_inspection ? "🔍 Inspection (active)" : "Set as Inspection"}
+      </button>
+      <div
+        className="my-1 mx-2"
+        style={{ height: 1, background: "var(--sched-border)" }}
+      />
       <button className={`${itemClass} text-red-300`} onClick={onDelete}>
         Delete
       </button>

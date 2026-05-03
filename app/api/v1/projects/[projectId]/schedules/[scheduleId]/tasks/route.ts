@@ -2,6 +2,7 @@
 // ROUTE: /api/v1/projects/[projectId]/schedules/[scheduleId]/tasks
 // GET    → list all tasks in schedule
 // POST   → create task (returns patches + affected_task_uids)
+// PATCH  → reorder tasks (action=reorder_by_date)
 // DELETE → bulk delete tasks by task_uids in body
 // ═══════════════════════════════════════════════════════════════
 
@@ -20,6 +21,11 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
 export async function POST(req: NextRequest, { params }: RouteParams) {
   const { projectId, scheduleId } = await params;
   return tasksController.create(req, projectId, scheduleId);
+}
+
+export async function PATCH(req: NextRequest, { params }: RouteParams) {
+  const { projectId, scheduleId } = await params;
+  return tasksController.reorderByDate(req, projectId, scheduleId);
 }
 
 export async function DELETE(req: NextRequest, { params }: RouteParams) {

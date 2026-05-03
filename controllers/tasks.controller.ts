@@ -320,6 +320,83 @@ export const tasksController = {
       return apiError((err as Error).message, 500, "INTERNAL_ERROR");
     }
   },
+
+  // ── Reorder tasks chronologically by start_at ───────────────
+  // Preserves the parent-child hierarchy: children are sorted
+  // by start_at within their parent group. Summaries sort by
+  // the earliest start_at among their descendants.
+  async reorderByDate(req: NextRequest, projectId: string, scheduleId: string) {
+    try {
+      const ctx = getRequestContext(req);
+      const schedule = await schedulesRepository.findByProjectAndId(
+        ctx.tenantId,
+        projectId,
+        scheduleId
+      );
+      if (!schedule) return apiNotFound("Schedule");
+
+      const tasks = await tasksRepository.findBySchedule(scheduleId);
+      if (tasks.length === 0) return apiSuccess({ tasks: [] }, "Nothing to reorder");
+
+      // Build children map
+      const childrenMap = new Map<string | null, Task[]>();
+      for (const t of tasks) {
+        const key = t.parent_id ?? null;
+        const list = childrenMap.get(key) ?? [];
+        list.push(t);
+        childrenMap.set(key, list);
+      }
+
+      // Compute earliest start_at for each task (considering descendants)
+      const taskMap = new Map(tasks.map((t) => [t.task_uid, t]));
+      const earliestStart = new Map<string, number>();
+
+      function computeEarliest(uid: string): number {
+        if (earliestStart.has(uid)) return earliestStart.get(uid)!;
+        const task = taskMap.get(uid);
+        const own = task?.start_at ? new Date(task.start_at).getTime() : Infinity;
+        const children = childrenMap.get(uid) ?? [];
+        const childMin = children.reduce(
+          (min, c) => Math.min(min, computeEarliest(c.task_uid)),
+          Infinity
+        );
+        const result = Math.min(own, childMin);
+        earliestStart.set(uid, result);
+        return result;
+      }
+      for (const t of tasks) computeEarliest(t.task_uid);
+
+      // Walk the tree depth-first, sorting children by earliest start at each level
+      const ops: { task_uid: string; sort_order: number; outline_level: number; parent_id: string | null }[] = [];
+      let counter = 1;
+
+      function walk(parentId: string | null) {
+        const children = (childrenMap.get(parentId) ?? []).slice().sort((a, b) => {
+          const aT = earliestStart.get(a.task_uid) ?? Infinity;
+          const bT = earliestStart.get(b.task_uid) ?? Infinity;
+          return aT - bT;
+        });
+        for (const child of children) {
+          ops.push({
+            task_uid: child.task_uid,
+            sort_order: counter++,
+            outline_level: child.outline_level,
+            parent_id: child.parent_id ?? null,
+          });
+          walk(child.task_uid);
+        }
+      }
+      walk(null);
+
+      await tasksRepository.bulkUpdateOrder(ops);
+      await tasksRepository.renumberDisplayIds(scheduleId);
+      const updatedTasks = await tasksRepository.findBySchedule(scheduleId);
+
+      return apiSuccess({ tasks: updatedTasks }, `Reordered ${updatedTasks.length} tasks by start date`);
+    } catch (err) {
+      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+    }
+  },
 };
 
 function applyProgressRules(

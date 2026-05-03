@@ -13,7 +13,7 @@ import {
   useDeleteTask,
   useDeleteTasks,
 } from "@/hooks/useTasks";
-import { Trash2 } from "lucide-react";
+import { Trash2, Diamond, ClipboardList } from "lucide-react";
 import { GridHeader } from "./GridHeader";
 import { GridRow } from "./GridRow";
 import { GRID_COLUMNS, ROW_HEIGHT, HEADER_HEIGHT, type ColumnField } from "./columns";
@@ -256,38 +256,103 @@ export function TaskGrid({ projectId, scheduleId, hoursPerDay = 8 }: TaskGridPro
         background: "var(--bg-grid)",
       }}
     >
-      {/* ── Bulk delete floating bar ── */}
+      {/* ── Bulk action floating bar (shown when tasks are checked) ── */}
       {checkedCount > 0 && (
         <div
-          className="flex h-9 items-center gap-3 px-3"
+          className="flex h-9 items-center gap-1.5 px-3 overflow-x-auto"
           style={{
             background: "var(--bg-panel)",
             borderBottom: "1px solid var(--border-default)",
           }}
         >
-          <span className="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>
-            {checkedCount} task{checkedCount > 1 ? "s" : ""} selected
+          <span className="text-xs font-semibold shrink-0 pr-1" style={{ color: "var(--text-primary)" }}>
+            {checkedCount} task{checkedCount > 1 ? "s" : ""}
           </span>
+
+          {/* Divider */}
+          <div className="h-4 w-px shrink-0" style={{ background: "var(--border-default)" }} />
+
+          {/* Set Milestone */}
+          <button
+            type="button"
+            onClick={() => {
+              const uids = Array.from(checkedTaskUids);
+              uids.forEach((uid) =>
+                updateTaskMutation.mutate({ taskUid: uid, patch: { is_milestone: true, duration_minutes: 0 } })
+              );
+              uncheckAllTasks();
+            }}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium shrink-0 transition-colors"
+            style={{ color: "var(--text-secondary)", background: "rgba(255,255,255,0.04)" }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = "rgba(45,189,182,0.10)";
+              e.currentTarget.style.color = "var(--brand-teal)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = "rgba(255,255,255,0.04)";
+              e.currentTarget.style.color = "var(--text-secondary)";
+            }}
+            title="Set selected tasks as milestones"
+          >
+            <Diamond className="h-3 w-3" />
+            Set Milestone
+          </button>
+
+          {/* Set Inspection */}
+          <button
+            type="button"
+            onClick={() => {
+              const uids = Array.from(checkedTaskUids);
+              uids.forEach((uid) =>
+                updateTaskMutation.mutate({ taskUid: uid, patch: { is_permit_inspection: true } })
+              );
+              uncheckAllTasks();
+            }}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium shrink-0 transition-colors"
+            style={{ color: "var(--text-secondary)", background: "rgba(255,255,255,0.04)" }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = "rgba(99,179,237,0.10)";
+              e.currentTarget.style.color = "#63B3ED";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = "rgba(255,255,255,0.04)";
+              e.currentTarget.style.color = "var(--text-secondary)";
+            }}
+            title="Set selected tasks as permit inspections"
+          >
+            <ClipboardList className="h-3 w-3" />
+            Set Inspection
+          </button>
+
+          {/* Divider */}
+          <div className="h-4 w-px shrink-0" style={{ background: "var(--border-default)" }} />
+
+          {/* Delete */}
           <button
             type="button"
             onClick={() => setShowBulkDeleteConfirm(true)}
-            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors"
-            style={{ background: "rgba(245,101,101,0.12)", color: "var(--color-error)" }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(245,101,101,0.22)")}
-            onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(245,101,101,0.12)")}
+            className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold shrink-0 transition-colors"
+            style={{ background: "rgba(245,101,101,0.10)", color: "var(--color-error)" }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(245,101,101,0.20)")}
+            onMouseLeave={(e) => (e.currentTarget.style.background = "rgba(245,101,101,0.10)")}
           >
             <Trash2 className="h-3 w-3" />
             Delete
           </button>
+
+          {/* Spacer */}
+          <div className="flex-1" />
+
+          {/* Clear selection */}
           <button
             type="button"
             onClick={uncheckAllTasks}
-            className="text-xs transition-colors"
+            className="text-xs shrink-0 transition-colors"
             style={{ color: "var(--text-tertiary)" }}
             onMouseEnter={(e) => (e.currentTarget.style.color = "var(--text-primary)")}
             onMouseLeave={(e) => (e.currentTarget.style.color = "var(--text-tertiary)")}
           >
-            Clear selection
+            ✕ Clear
           </button>
         </div>
       )}

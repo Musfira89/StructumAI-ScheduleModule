@@ -593,10 +593,22 @@ function resolveTaskCalendar(
     }
   }
 
-  // Per-task weekend work override: if the task allows weekends
-  // but the resolved calendar doesn't, produce an overridden copy
-  if (task.weekend_work_override && !cal.allow_weekend_work) {
-    return { ...cal, allow_weekend_work: true };
+  // Per-task weekend overrides — apply sat/sun independently.
+  // weekend_work_override (legacy) enables both; sat_work_override /
+  // sun_work_override (new) enable each day separately.
+  const overrideSat = task.sat_work_override || task.weekend_work_override;
+  const overrideSun = task.sun_work_override || task.weekend_work_override;
+
+  if (overrideSat || overrideSun) {
+    const monWindows = cal.workweek.mon ?? [];
+    const newWorkweek = { ...cal.workweek };
+    if (overrideSat && (!cal.workweek.sat || cal.workweek.sat.length === 0)) {
+      newWorkweek.sat = monWindows;
+    }
+    if (overrideSun && (!cal.workweek.sun || cal.workweek.sun.length === 0)) {
+      newWorkweek.sun = monWindows;
+    }
+    return { ...cal, workweek: newWorkweek, allow_weekend_work: true };
   }
 
   return cal;

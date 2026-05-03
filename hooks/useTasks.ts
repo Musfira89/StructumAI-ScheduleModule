@@ -209,7 +209,14 @@ export function useUpdatePredecessors(projectId: string, scheduleId: string) {
       // PATCH. Calling POST hit Next.js's default 405/404 handler and
       // surfaced as "Failed to update predecessors" in the UI.
       const response = await api.patch<
-        Envelope<{ patches?: TaskPatch[]; dependencies: Dependency[] }>
+        Envelope<{
+          patches?: TaskPatch[];
+          dependencies: Dependency[];
+          created: Dependency[];
+          updated: Dependency[];
+          deleted: string[];
+          affected_task_uids: string[];
+        }>
       >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}/predecessors`, {
         predecessors,
       });
@@ -221,6 +228,63 @@ export function useUpdatePredecessors(projectId: string, scheduleId: string) {
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.message ?? "Failed to update predecessors");
+    },
+  });
+}
+
+export function useRecalculateSchedule(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const response = await api.post<
+        Envelope<{ patches?: { task_uid: string; [k: string]: unknown }[]; affected_task_uids: string[] }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/recalculate`);
+      return response.data.data;
+    },
+    onSuccess: (data) => {
+      if (data.patches?.length) {
+        const patchArray = data.patches as Array<{ task_uid: string } & Record<string, unknown>>;
+        useTaskStore.getState().applyTaskPatches(
+          patchArray.map((p) => ({ ...p, task_uid: p.task_uid }))
+        );
+        queryClient.setQueryData<import("@/types").Task[]>(
+          ["tasks", projectId, scheduleId],
+          (current = []) =>
+            current.map((task) => {
+              const patch = patchArray.find((p) => p.task_uid === task.task_uid);
+              return patch ? { ...task, ...patch } : task;
+            })
+        );
+      }
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.message ?? "Recalculation failed");
+    },
+  });
+}
+
+export function useReorderTasksByDate(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const response = await api.patch<Envelope<{ tasks: Task[] }>>(
+        `/projects/${projectId}/schedules/${scheduleId}/tasks`,
+        { action: "reorder_by_date" }
+      );
+      return response.data.data;
+    },
+    onMutate: () => {
+      toast.loading("Sorting tasks by start date...", { id: "reorder-by-date" });
+    },
+    onSuccess: (data) => {
+      toast.dismiss("reorder-by-date");
+      useTaskStore.getState().setTasks(data.tasks);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+      toast.success("Tasks sorted by start date");
+    },
+    onError: (error: any) => {
+      toast.dismiss("reorder-by-date");
+      toast.error(error?.response?.data?.message ?? "Failed to sort tasks");
     },
   });
 }

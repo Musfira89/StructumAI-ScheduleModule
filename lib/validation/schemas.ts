@@ -103,6 +103,8 @@ export const createTaskSchema = z.object({
   is_long_lead: z.boolean().optional().default(false),
   is_permit_inspection: z.boolean().optional().default(false),
   weekend_work_override: z.boolean().optional().default(false),
+  sat_work_override: z.boolean().optional().default(false),
+  sun_work_override: z.boolean().optional().default(false),
   insert_after: uuid.optional().nullable(), // for sort_order placement
 });
 
@@ -133,6 +135,8 @@ export const updateTaskSchema = z.object({
   is_long_lead: z.boolean().optional(),
   is_permit_inspection: z.boolean().optional(),
   weekend_work_override: z.boolean().optional(),
+  sat_work_override: z.boolean().optional(),
+  sun_work_override: z.boolean().optional(),
 });
 
 // Predecessor string pattern: "12FS+3d" or "12" or "18SS" or "22FF-2d"

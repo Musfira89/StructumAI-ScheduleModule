@@ -93,6 +93,8 @@ export const tasksRepository = {
         is_long_lead: Boolean(input.is_long_lead),
         is_permit_inspection: Boolean(input.is_permit_inspection),
         weekend_work_override: Boolean(input.weekend_work_override),
+        sat_work_override: Boolean(input.sat_work_override),
+        sun_work_override: Boolean(input.sun_work_override),
         archived_at: null,
         created_at: now,
         updated_at: now,
@@ -144,6 +146,8 @@ export const tasksRepository = {
       setIfPresent("is_long_lead");
       setIfPresent("is_permit_inspection");
       setIfPresent("weekend_work_override");
+      setIfPresent("sat_work_override");
+      setIfPresent("sun_work_override");
 
       if ("custom_fields" in patch) {
         task.custom_fields = patch.custom_fields ?? {};
