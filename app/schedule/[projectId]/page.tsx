@@ -1,8 +1,9 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
   Check,
@@ -14,11 +15,20 @@ import {
   LayoutTemplate,
   Link2,
   Loader2,
+  Pencil,
   Plus,
   Trash2,
   X,
 } from "lucide-react";
-import { useCreateSchedule, useDeleteSchedule, useSchedules } from "@/hooks/useSchedules";
+import {
+  useCreateSchedule,
+  useDeleteAllSchedules,
+  useDeleteSchedule,
+  useRenameSchedule,
+  useSchedules,
+} from "@/hooks/useSchedules";
+import { prefetchScheduleBootstrap } from "@/hooks/useSchedule";
+import { useHydrated } from "@/hooks/useHydrated";
 import { useTemplates, useApplyTemplate } from "@/hooks/useTemplates";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { ScheduleTemplate } from "@/types";
@@ -57,9 +67,13 @@ function timeAgo(value: string) {
 export default function ProjectSchedulesPage({ params }: PageProps) {
   const { projectId } = use(params);
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const hydrated = useHydrated();
   const schedulesQuery = useSchedules(projectId);
   const createScheduleMutation = useCreateSchedule(projectId);
   const deleteScheduleMutation = useDeleteSchedule(projectId);
+  const renameScheduleMutation = useRenameSchedule(projectId);
+  const deleteAllSchedulesMutation = useDeleteAllSchedules(projectId);
   const templatesQuery = useTemplates(projectId);
   const applyTemplateMutation = useApplyTemplate(projectId);
   const [creating, setCreating] = useState(false);
@@ -69,26 +83,97 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string } | null>(null);
-
-  // ── Hydration guard ──────────────────────────────────────────
-  // The QueryProvider hydrates the React Query cache from sessionStorage
-  // inside a useEffect, which means the FIRST client render still has an
-  // empty cache and matches SSR. Later renders may differ — but we
-  // additionally gate any cache-dependent UI on `mounted` so that
-  // anything we render is identical on the server and on the very first
-  // client render. After mount we flip to the real data. This is the
-  // safe pattern for mixing SSR with a client-side persisted cache.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-
-  const schedules = mounted ? schedulesQuery.data ?? [] : [];
-  const showLoading = !mounted || schedulesQuery.isLoading;
+  const [renameDialog, setRenameDialog] = useState<{ id: string; name: string } | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState<{ count: number } | null>(null);
+  const schedules = hydrated ? schedulesQuery.data ?? [] : [];
+  const showLoading = !hydrated || (schedulesQuery.isLoading && schedules.length === 0);
   const suggestedName = useMemo(
     () => `Schedule ${String(schedules.length + 1).padStart(2, "0")}`,
     [schedules.length]
   );
+  // ── Multi-select for bulk delete ─────────────────────────────
+  // Set of schedule IDs the user has checked. We deliberately use a
+  // Set (not a sorted array) so the membership test in render is O(1)
+  // and toggling is allocation-light. The state is reset whenever the
+  // schedules list changes shape (via useEffect below) to avoid keeping
+  // ghost IDs from deleted schedules.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<{ ids: string[] } | null>(null);
 
-  const templates = mounted ? templatesQuery.data ?? [] : [];
+  // Drop any selected IDs that no longer exist in the list (e.g. after
+  // a delete completes). Avoids the "Delete N selected" button reading
+  // stale counts.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const liveIds = new Set(schedules.map((s) => s.id));
+      let dirty = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (liveIds.has(id)) next.add(id);
+        else dirty = true;
+      }
+      return dirty ? next : prev;
+    });
+  }, [schedules]);
+
+  function toggleSelect(scheduleId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(scheduleId)) next.delete(scheduleId);
+      else next.add(scheduleId);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    setSelectedIds((prev) => {
+      if (prev.size === schedules.length) return new Set();
+      return new Set(schedules.map((s) => s.id));
+    });
+  }
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function requestBulkDelete() {
+    if (selectedIds.size === 0) return;
+    setConfirmBulkDelete({ ids: Array.from(selectedIds) });
+  }
+
+  async function executeBulkDelete() {
+    if (!confirmBulkDelete) return;
+    const ids = confirmBulkDelete.ids;
+    setConfirmBulkDelete(null);
+    // Sequential to keep cache invalidations clean — the queue is small
+    // (a handful of schedules at most) so latency is fine.
+    for (const id of ids) {
+      try {
+        await deleteScheduleMutation.mutateAsync(id);
+      } catch {
+        // Continue deleting the rest; toast inside mutation surfaces error.
+      }
+    }
+    clearSelection();
+  }
+  const templates = hydrated ? templatesQuery.data ?? [] : [];
+
+  const prefetchSchedule = useCallback(
+    (scheduleId: string) => {
+      void router.prefetch(`/schedule/${projectId}/${scheduleId}`);
+      void prefetchScheduleBootstrap(queryClient, projectId, scheduleId);
+    },
+    [projectId, queryClient, router]
+  );
+
+  useEffect(() => {
+    for (const schedule of schedules.slice(0, 2)) {
+      void prefetchScheduleBootstrap(queryClient, projectId, schedule.id);
+    }
+  }, [projectId, queryClient, schedules]);
 
   async function handleCreateSchedule(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -121,12 +206,46 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
     setConfirmDelete({ id: scheduleId, name: scheduleName });
   }
 
+  function requestRename(scheduleId: string, scheduleName: string) {
+    setRenameDialog({ id: scheduleId, name: scheduleName });
+    setRenameDraft(scheduleName);
+  }
+
+  function requestDeleteAll() {
+    setConfirmDeleteAll({ count: schedules.length });
+  }
+
   async function executeDelete() {
     if (!confirmDelete) return;
     setDeletingId(confirmDelete.id);
     setConfirmDelete(null);
     await deleteScheduleMutation.mutateAsync(confirmDelete.id);
     setDeletingId(null);
+  }
+
+  async function executeRename() {
+    if (!renameDialog) return;
+    const nextName = renameDraft.trim();
+    if (!nextName) return;
+    if (nextName === renameDialog.name) {
+      setRenameDialog(null);
+      return;
+    }
+
+    const target = renameDialog;
+    setRenamingId(target.id);
+    setRenameDialog(null);
+    await renameScheduleMutation.mutateAsync({
+      scheduleId: target.id,
+      patch: { name: nextName },
+    });
+    setRenamingId(null);
+  }
+
+  async function executeDeleteAll() {
+    if (!confirmDeleteAll) return;
+    setConfirmDeleteAll(null);
+    await deleteAllSchedulesMutation.mutateAsync();
   }
 
   return (
@@ -186,6 +305,72 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
 
             {!creating && (
             <div className="flex items-center gap-2">
+              {/* Bulk selection controls — only visible once at least
+                  one schedule is in the list. Select-all toggles every
+                  card; "Delete (N)" deletes only the checked ones. */}
+              {schedules.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleSelectAll}
+                    className="flex items-center gap-2 rounded-lg px-3 h-9 text-sm font-medium transition-all"
+                    style={{
+                      background: "var(--bg-panel)",
+                      color: "var(--text-secondary)",
+                      border: "1px solid var(--border-default)",
+                    }}
+                    title={
+                      selectedIds.size === schedules.length
+                        ? "Clear selection"
+                        : "Select all schedules"
+                    }
+                  >
+                    <span
+                      className="flex h-4 w-4 items-center justify-center rounded border"
+                      style={{
+                        borderColor:
+                          selectedIds.size === schedules.length
+                            ? "var(--brand-teal)"
+                            : "var(--border-strong)",
+                        background:
+                          selectedIds.size === schedules.length
+                            ? "var(--brand-teal)"
+                            : "transparent",
+                      }}
+                    >
+                      {selectedIds.size === schedules.length && (
+                        <Check className="h-3 w-3" style={{ color: "#0A1A1A" }} strokeWidth={3} />
+                      )}
+                    </span>
+                    {selectedIds.size > 0 && selectedIds.size < schedules.length
+                      ? `${selectedIds.size} selected`
+                      : selectedIds.size === schedules.length
+                      ? "All selected"
+                      : "Select"}
+                  </button>
+                  {selectedIds.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={requestBulkDelete}
+                      disabled={deleteScheduleMutation.isPending}
+                      className="flex items-center gap-2 rounded-lg px-3 h-9 text-sm font-semibold transition-all disabled:opacity-50"
+                      style={{
+                        background: "rgba(245,101,101,0.10)",
+                        color: "var(--color-error)",
+                        border: "1px solid rgba(245,101,101,0.32)",
+                      }}
+                      title={`Delete ${selectedIds.size} selected schedule${selectedIds.size === 1 ? "" : "s"}`}
+                    >
+                      {deleteScheduleMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      Delete ({selectedIds.size})
+                    </button>
+                  )}
+                </>
+              )}
               <Link
                 href={`/schedule/${projectId}/templates`}
                 className="flex items-center gap-2 rounded-lg px-3 h-9 text-sm font-semibold transition-all"
@@ -206,6 +391,26 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
                 <LayoutTemplate className="h-3.5 w-3.5" />
                 Templates
               </Link>
+              {schedules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={requestDeleteAll}
+                  disabled={deleteAllSchedulesMutation.isPending}
+                  className="flex items-center gap-2 rounded-lg px-3 h-9 text-sm font-semibold transition-all disabled:opacity-50"
+                  style={{
+                    background: "var(--bg-panel)",
+                    color: "var(--color-error)",
+                    border: "1px solid rgba(245,101,101,0.22)",
+                  }}
+                >
+                  {deleteAllSchedulesMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                  Delete All
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -468,13 +673,106 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
                 key={schedule.id}
                 schedule={schedule}
                 projectId={projectId}
+                onPrefetch={() => prefetchSchedule(schedule.id)}
+                onRename={() => requestRename(schedule.id, schedule.name)}
                 onDelete={() => requestDelete(schedule.id, schedule.name)}
                 isDeleting={deletingId === schedule.id}
+                isRenaming={renamingId === schedule.id}
+                isSelected={selectedIds.has(schedule.id)}
+                onToggleSelect={() => toggleSelect(schedule.id)}
               />
             ))}
           </div>
         )}
       </main>
+
+      {renameDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: "rgba(0,0,0,0.60)", backdropFilter: "blur(4px)" }}
+          onClick={() => setRenameDialog(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl p-6"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-lg flex-shrink-0"
+                style={{ background: "rgba(45,189,182,0.12)", border: "1px solid rgba(45,189,182,0.20)" }}
+              >
+                <Pencil className="h-5 w-5" style={{ color: "var(--brand-teal)" }} />
+              </div>
+              <div>
+                <div className="text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
+                  Rename schedule
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                  Update how this schedule appears across the project
+                </div>
+              </div>
+            </div>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
+                Schedule name
+              </span>
+              <input
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                autoFocus
+                maxLength={255}
+                className="scheduler-input h-10 rounded-lg px-3 text-sm"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void executeRename();
+                  }
+                }}
+              />
+            </label>
+
+            <div className="mt-6 flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setRenameDialog(null)}
+                className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
+                style={{
+                  background: "var(--bg-input)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeRename()}
+                disabled={!renameDraft.trim() || renameScheduleMutation.isPending}
+                className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                style={{
+                  background: "var(--brand-teal)",
+                  color: "#0A1A1A",
+                }}
+              >
+                {renameScheduleMutation.isPending ? (
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Saving...
+                  </span>
+                ) : (
+                  "Save name"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Delete Confirmation Dialog ── */}
       {confirmDelete && (
@@ -546,6 +844,154 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
         </div>
       )}
 
+      {confirmBulkDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: "rgba(0,0,0,0.60)", backdropFilter: "blur(4px)" }}
+          onClick={() => setConfirmBulkDelete(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl p-6"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-lg flex-shrink-0"
+                style={{ background: "rgba(245,101,101,0.12)", border: "1px solid rgba(245,101,101,0.20)" }}
+              >
+                <Trash2 className="h-5 w-5" style={{ color: "var(--color-error)" }} />
+              </div>
+              <div>
+                <div className="text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
+                  Delete selected schedules
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                  This action cannot be undone
+                </div>
+              </div>
+            </div>
+            <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>
+              Delete{" "}
+              <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                {confirmBulkDelete.ids.length}
+              </span>{" "}
+              schedule{confirmBulkDelete.ids.length === 1 ? "" : "s"}? All tasks
+              and dependencies in these schedules will be permanently removed.
+            </p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(null)}
+                className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
+                style={{
+                  background: "var(--bg-input)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeBulkDelete()}
+                disabled={deleteScheduleMutation.isPending}
+                className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                style={{ background: "var(--color-error)", color: "#fff" }}
+              >
+                {deleteScheduleMutation.isPending ? (
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Deleting...
+                  </span>
+                ) : (
+                  `Delete ${confirmBulkDelete.ids.length}`
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteAll && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: "rgba(0,0,0,0.60)", backdropFilter: "blur(4px)" }}
+          onClick={() => setConfirmDeleteAll(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl p-6"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-4">
+              <div
+                className="flex h-10 w-10 items-center justify-center rounded-lg flex-shrink-0"
+                style={{ background: "rgba(245,101,101,0.12)", border: "1px solid rgba(245,101,101,0.20)" }}
+              >
+                <Trash2 className="h-5 w-5" style={{ color: "var(--color-error)" }} />
+              </div>
+              <div>
+                <div className="text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
+                  Delete all schedules
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                  This removes every active schedule in this project
+                </div>
+              </div>
+            </div>
+            <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>
+              Are you sure you want to delete all{" "}
+              <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                {confirmDeleteAll.count}
+              </span>{" "}
+              schedules from this project? These workspaces will be archived so you can start clean.
+            </p>
+            <div className="flex items-center justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteAll(null)}
+                className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
+                style={{
+                  background: "var(--bg-input)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeDeleteAll()}
+                disabled={deleteAllSchedulesMutation.isPending}
+                className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
+                style={{
+                  background: "var(--color-error)",
+                  color: "#fff",
+                }}
+              >
+                {deleteAllSchedulesMutation.isPending ? (
+                  <span className="inline-flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Deleting...
+                  </span>
+                ) : (
+                  "Delete all"
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -556,13 +1002,23 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
 function ScheduleCard({
   schedule,
   projectId,
+  onPrefetch,
+  onRename,
   onDelete,
   isDeleting,
+  isRenaming,
+  isSelected,
+  onToggleSelect,
 }: {
   schedule: { id: string; name: string; updated_at: string; project_start_date: string; timezone: string };
   projectId: string;
+  onPrefetch: () => void;
+  onRename: () => void;
   onDelete: () => void;
   isDeleting: boolean;
+  isRenaming: boolean;
+  isSelected: boolean;
+  onToggleSelect: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
 
@@ -570,14 +1026,57 @@ function ScheduleCard({
     <article
       className="relative rounded-xl flex flex-col overflow-hidden transition-all duration-150"
       style={{
-        background: hovered ? "var(--bg-panel)" : "var(--bg-sidebar)",
-        border: `1px solid ${hovered ? "var(--border-strong)" : "var(--border-default)"}`,
+        background: isSelected
+          ? "rgba(45,189,182,0.08)"
+          : hovered
+          ? "var(--bg-panel)"
+          : "var(--bg-sidebar)",
+        border: `1px solid ${
+          isSelected
+            ? "var(--brand-teal)"
+            : hovered
+            ? "var(--border-strong)"
+            : "var(--border-default)"
+        }`,
         boxShadow: hovered ? "var(--sched-shadow-soft)" : "none",
         transform: hovered ? "translateY(-1px)" : "none",
       }}
-      onMouseEnter={() => setHovered(true)}
+      onMouseEnter={() => {
+        setHovered(true);
+        onPrefetch();
+      }}
       onMouseLeave={() => setHovered(false)}
     >
+      {/* Selection checkbox — appears on hover or when card is selected.
+          Clicking it does NOT navigate (stop-propagation on the wrapper)
+          so the user can multi-select without opening a workspace. */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onToggleSelect();
+        }}
+        aria-pressed={isSelected}
+        aria-label={
+          isSelected
+            ? `Deselect ${schedule.name}`
+            : `Select ${schedule.name} for bulk actions`
+        }
+        title={isSelected ? "Deselect" : "Select for bulk delete"}
+        className="absolute top-3 left-3 z-20 flex h-5 w-5 items-center justify-center rounded transition-opacity"
+        style={{
+          opacity: 1,
+          background: isSelected ? "var(--brand-teal)" : "var(--bg-input)",
+          border: `1.5px solid ${
+            isSelected ? "var(--brand-teal)" : "var(--border-strong)"
+          }`,
+        }}
+      >
+        {isSelected && (
+          <Check className="h-3 w-3" style={{ color: "#0A1A1A" }} strokeWidth={3} />
+        )}
+      </button>
       {/* Teal accent top bar */}
       <div
         className="h-0.5 w-full transition-opacity duration-150"
@@ -588,9 +1087,9 @@ function ScheduleCard({
       />
 
       <div className="flex flex-col gap-4 p-5">
-        {/* Top row: name + delete */}
+        {/* Top row: name + actions */}
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+          <div className="min-w-0 pl-7">
             <div
               className="truncate text-[15px] font-semibold leading-tight"
               style={{ color: "var(--text-bright)" }}
@@ -606,33 +1105,62 @@ function ScheduleCard({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onDelete}
-            disabled={isDeleting}
-            className="rounded-md p-1.5 transition-colors flex-shrink-0 opacity-0 group-hover:opacity-100"
-            style={{
-              color: "var(--text-tertiary)",
-              background: "transparent",
-              opacity: hovered ? 1 : 0,
-              transition: "opacity 150ms, color 150ms, background 150ms",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.color = "var(--color-error)";
-              e.currentTarget.style.background = "rgba(245,101,101,0.10)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = "var(--text-tertiary)";
-              e.currentTarget.style.background = "transparent";
-            }}
-            title="Delete schedule"
-          >
-            {isDeleting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="h-3.5 w-3.5" />
-            )}
-          </button>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={onRename}
+              disabled={isRenaming}
+              className="rounded-md p-1.5 transition-colors"
+              style={{
+                color: "var(--text-tertiary)",
+                background: "transparent",
+                opacity: hovered ? 1 : 0,
+                transition: "opacity 150ms, color 150ms, background 150ms",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = "var(--brand-teal)";
+                e.currentTarget.style.background = "rgba(45,189,182,0.10)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = "var(--text-tertiary)";
+                e.currentTarget.style.background = "transparent";
+              }}
+              title="Rename schedule"
+            >
+              {isRenaming ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Pencil className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={isDeleting}
+              className="rounded-md p-1.5 transition-colors"
+              style={{
+                color: "var(--text-tertiary)",
+                background: "transparent",
+                opacity: hovered ? 1 : 0,
+                transition: "opacity 150ms, color 150ms, background 150ms",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = "var(--color-error)";
+                e.currentTarget.style.background = "rgba(245,101,101,0.10)";
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = "var(--text-tertiary)";
+                e.currentTarget.style.background = "transparent";
+              }}
+              title="Delete schedule"
+            >
+              {isDeleting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Meta row */}
@@ -661,6 +1189,7 @@ function ScheduleCard({
         {/* Open button — full width */}
         <Link
           href={`/schedule/${projectId}/${schedule.id}`}
+          onFocus={onPrefetch}
           className="flex items-center justify-center gap-2 h-9 rounded-lg text-sm font-semibold transition-all"
           style={{
             background: hovered ? "var(--brand-teal)" : "rgba(45,189,182,0.10)",

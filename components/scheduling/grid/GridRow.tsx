@@ -9,6 +9,7 @@ import {
   formatDuration,
   formatFloat,
   formatGridDate,
+  formatLagSuffix,
   formatPredecessorsForTask,
   computeWbs,
 } from "@/lib/grid-helpers";
@@ -454,8 +455,7 @@ function formatSuccessorsForTask(
     .map((d) => {
       const t = taskMap.get(d.successor_task_uid);
       if (!t) return "";
-      const lag = Number(d.lag_value) || 0;
-      const lagText = lag === 0 ? "" : `${lag > 0 ? "+" : ""}${lag}${d.lag_unit}`;
+      const lagText = formatLagSuffix(d.lag_value, d.lag_unit);
       return `${t.display_id}${d.link_type}${lagText}`;
     })
     .filter(Boolean)

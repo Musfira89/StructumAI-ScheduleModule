@@ -34,6 +34,7 @@ export const IMPORT_FIELDS = [
   "responsible_company",
   "is_long_lead",
   "is_permit_inspection",
+  "weekend_work_override",
 ] as const;
 
 export type ImportField = (typeof IMPORT_FIELDS)[number];

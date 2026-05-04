@@ -119,7 +119,7 @@ export function formatPredecessorString(preds: ParsedPredecessor[]): string {
       let s = `${p.display_id}${p.link_type}`;
       if (p.lag_value !== 0) {
         const sign = p.lag_value > 0 ? "+" : "";
-        s += `${sign}${p.lag_value}${p.lag_unit}`;
+        s += `${sign}${p.lag_value}${p.lag_unit === "d" ? "" : p.lag_unit}`;
       }
       return s;
     })

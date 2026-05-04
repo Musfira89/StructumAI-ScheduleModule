@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  FileText,
   FileSpreadsheet,
   GitFork,
   Loader2,
@@ -16,6 +17,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import api from "@/lib/api-client";
 import { useTaskStore } from "@/lib/stores/task-store";
+import { useUIStore } from "@/lib/stores/ui-store";
 import type { ColumnDef } from "./grid/columns";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
@@ -54,6 +56,15 @@ interface ExportResult {
   rows: number;
   columns: number;
   format: string;
+}
+
+interface PdfPreviewState {
+  url: string;
+  filename: string;
+  rowCount: number;
+  scopeLabel: string;
+  generatedAt: string;
+  modeLabel: string;
 }
 
 interface Props {
@@ -132,14 +143,17 @@ export function ImportExportControls({
   >("visible");
   const [exporting, setExporting] = useState(false);
   const [lastExportUrl, setLastExportUrl] = useState<string | null>(null);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
+  const [printingPreview, setPrintingPreview] = useState(false);
+  const pdfPreviewUrlRef = useRef<string | null>(null);
 
   // We pull tasks from the store rather than threading them through
   // props because the export control sits inside a deeply-nested
   // toolbar — the store is the source of truth for the current
   // schedule's hierarchy and is already populated by useTasks.
   const tasks = useTaskStore((s) => s.tasks);
+  const checkTasks = useUIStore((s) => s.checkTasks);
 
   // ── Selected-parent confirmation ──
   // When the user picks "Selected task" scope on a row that has
@@ -178,22 +192,70 @@ export function ImportExportControls({
     [visibleColumns]
   );
   const mappingReady = Boolean(mapping.name);
+  const selectedTask = useMemo(
+    () => tasks.find((task) => task.task_uid === selectedTaskUid) ?? null,
+    [selectedTaskUid, tasks]
+  );
+  const selectedTaskLabel = selectedTask?.name
+    ? `Selected task: ${selectedTask.name}`
+    : "Selected task";
+  const exportScopeLabel =
+    exportScope === "checked"
+      ? `Checked tasks (${checkedTaskUids.length})`
+      : exportScope === "selected"
+      ? selectedTaskLabel
+      : "Current view";
+  const canExport =
+    exportScope === "selected"
+      ? Boolean(selectedTaskUid)
+      : exportScope === "checked"
+      ? checkedTaskUids.length > 0
+      : visibleTaskUids.length > 0;
 
-  /* close export menu on outside click */
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!exportMenuRef.current?.contains(e.target as Node)) setExportMenuOpen(false);
+  function getScopeLabel(scope: "visible" | "selected" | "checked") {
+    if (scope === "checked") {
+      return `Checked tasks (${checkedTaskUids.length})`;
+    }
+    if (scope === "selected") {
+      return selectedTaskLabel;
+    }
+    return "Current view";
+  }
+
+  function getPdfMode(scope: "visible" | "selected" | "checked", taskCount: number) {
+    const detailPages =
+      exportFormat === "pdf" && scope === "visible" && taskCount >= 20;
+    return {
+      detailPages,
+      modeLabel: detailPages ? "Overview + detailed pages" : "Overview only",
     };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [exportMenuOpen]);
+  }
+
+  function replacePdfPreview(next: PdfPreviewState | null) {
+    if (pdfPreviewUrlRef.current && pdfPreviewUrlRef.current !== next?.url) {
+      URL.revokeObjectURL(pdfPreviewUrlRef.current);
+    }
+    pdfPreviewUrlRef.current = next?.url ?? null;
+    setPdfPreview(next);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreviewUrlRef.current) {
+        URL.revokeObjectURL(pdfPreviewUrlRef.current);
+      }
+    };
+  }, []);
 
   /* ── API: upload preview ── */
   async function uploadPreview(nextFile: File) {
     setFile(nextFile);
     setPreview(null);
     setBusy(true);
+    toast.loading("Preparing import preview... please wait a few seconds.", {
+      id: "import-preview-loading",
+      duration: Infinity,
+    });
     try {
       const form = new FormData();
       form.append("file", nextFile);
@@ -204,9 +266,11 @@ export function ImportExportControls({
       );
       setPreview(res.data.data);
       setMapping(res.data.data.mapping ?? {});
+      toast.dismiss("import-preview-loading");
       if (res.data.data.errors.length > 0) toast.error("Validation found blocking issues.");
       else toast.success("Preview ready.");
     } catch (err) {
+      toast.dismiss("import-preview-loading");
       toast.error((err as any)?.response?.data?.message ?? "Failed to preview import.");
     } finally {
       setBusy(false);
@@ -217,6 +281,10 @@ export function ImportExportControls({
   async function confirmImport() {
     if (!preview) return;
     setBusy(true);
+    toast.loading("Importing schedule... please wait a few seconds.", {
+      id: "import-confirm-loading",
+      duration: Infinity,
+    });
     try {
       const res = await api.post<ApiEnvelope<ImportJob>>(
         `/projects/${projectId}/schedules/${scheduleId}/import`,
@@ -225,16 +293,19 @@ export function ImportExportControls({
       );
       const finalJob = await pollImportStatus(res.data.data.id);
       if (finalJob.status === "completed") {
+        toast.dismiss("import-confirm-loading");
         toast.success(`Imported ${finalJob.result.created_tasks ?? 0} tasks.`);
         qc.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
         qc.invalidateQueries({ queryKey: ["dependencies", projectId, scheduleId] });
         setWizardOpen(false);
         resetWizard();
       } else {
+        toast.dismiss("import-confirm-loading");
         setPreview((p) => (p ? { ...p, job: finalJob, errors: finalJob.errors } : p));
         toast.error("Import failed. Review the warning report.");
       }
     } catch (err) {
+      toast.dismiss("import-confirm-loading");
       toast.error((err as any)?.response?.data?.message ?? "Failed to import file.");
     } finally {
       setBusy(false);
@@ -261,10 +332,14 @@ export function ImportExportControls({
        no S3 hop, no presigned URL.
      • Other formats use the existing upload-and-return-URL flow because
        they're commonly re-shared. */
-  async function performExport(taskUids: string[]) {
+  async function performExport(
+    taskUids: string[],
+    scope: "visible" | "selected" | "checked"
+  ) {
     setExporting(true);
     setLastExportUrl(null);
-    setExportMenuOpen(false);
+    const scopeLabel = getScopeLabel(scope);
+    const { detailPages, modeLabel } = getPdfMode(scope, taskUids.length);
     toast.loading(
       exportFormat === "pdf"
         ? "Generating PDF… this can take a few seconds for large schedules."
@@ -290,6 +365,7 @@ export function ImportExportControls({
             light_mode:
               typeof window !== "undefined" &&
               localStorage.getItem("scheduler-theme") === "light",
+            detail_pages: detailPages,
           },
           { timeout: 180000, responseType: "blob" }
         );
@@ -304,15 +380,16 @@ export function ImportExportControls({
 
         const blob = new Blob([res.data], { type: "application/pdf" });
         const objectUrl = URL.createObjectURL(blob);
-        try {
-          openDownload(objectUrl, filename);
-        } finally {
-          // Revoke after a tick so the browser has a chance to start
-          // the download before we drop the URL.
-          setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-        }
+        replacePdfPreview({
+          url: objectUrl,
+          filename,
+          rowCount: taskUids.length || visibleTaskUids.length,
+          scopeLabel,
+          generatedAt: new Date().toISOString(),
+          modeLabel,
+        });
         toast.dismiss("export-loading");
-        toast.success("PDF downloaded.");
+        toast.success("PDF report ready. Review it, then print or download.");
       } else {
         const res = await api.post<ApiEnvelope<ExportResult>>(
           `/projects/${projectId}/schedules/${scheduleId}/export`,
@@ -346,7 +423,7 @@ export function ImportExportControls({
   async function runExport() {
     // "Checked" scope — explicit user multi-select via checkboxes wins.
     if (exportScope === "checked" && checkedTaskUids.length > 0) {
-      return performExport(checkedTaskUids);
+      return performExport(checkedTaskUids, "checked");
     }
 
     // "Selected task" scope on a parent row → ask whether to include
@@ -356,7 +433,6 @@ export function ImportExportControls({
       const parent = tasks.find((t) => t.task_uid === selectedTaskUid);
       const withChildren = collectTaskAndDescendants(selectedTaskUid);
       if (parent && withChildren.length > 1) {
-        setExportMenuOpen(false);
         setPendingChildrenExport({
           parentName: parent.name,
           selfOnly: [selectedTaskUid],
@@ -364,10 +440,10 @@ export function ImportExportControls({
         });
         return;
       }
-      return performExport([selectedTaskUid]);
+      return performExport([selectedTaskUid], "selected");
     }
 
-    return performExport(visibleTaskUids);
+    return performExport(visibleTaskUids, "visible");
   }
 
   function resetWizard() {
@@ -393,11 +469,495 @@ export function ImportExportControls({
     if (dropped) uploadPreview(dropped);
   }
 
+  async function handlePrintPreview() {
+    if (!pdfPreview) return;
+    setPrintingPreview(true);
+    try {
+      const iframe = document.createElement("iframe");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      iframe.src = pdfPreview.url;
+      document.body.appendChild(iframe);
+
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        iframe.onload = () => setTimeout(finish, 250);
+        setTimeout(finish, 1600);
+      });
+
+      const target = iframe.contentWindow;
+      if (target?.focus) target.focus();
+      if (target?.print) {
+        target.print();
+        toast.success("Print dialog opened.");
+      } else {
+        window.open(pdfPreview.url, "_blank", "noopener,noreferrer");
+        toast.message("Opened the report in a new tab for printing.");
+      }
+
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 15000);
+    } catch {
+      window.open(pdfPreview.url, "_blank", "noopener,noreferrer");
+      toast.message("Opened the report in a new tab for printing.");
+    } finally {
+      setPrintingPreview(false);
+    }
+  }
+
+  function closePdfPreview() {
+    replacePdfPreview(null);
+  }
+
+  function downloadPdfPreview() {
+    if (!pdfPreview) return;
+    openDownload(pdfPreview.url, pdfPreview.filename);
+    toast.success("PDF download started.", {
+      id: "pdf-download",
+    });
+  }
+
   /* ────────────────────────────────────────────────────────────────────────
      RENDER
   ──────────────────────────────────────────────────────────────────────── */
   return (
     <div className="flex items-center gap-1.5">
+      {pdfPreview && (
+        <div
+          className="fixed inset-0 z-[10002] flex items-center justify-center p-4"
+          style={{ background: "rgba(10, 14, 18, 0.82)", backdropFilter: "blur(6px)" }}
+          onClick={closePdfPreview}
+        >
+          <div
+            className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 28px 72px rgba(0,0,0,0.55)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+              style={{ borderBottom: "1px solid var(--border-subtle)", background: "var(--bg-sidebar)" }}
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div
+                  className="flex h-10 w-10 items-center justify-center rounded-xl"
+                  style={{
+                    background: "rgba(45,189,182,0.12)",
+                    border: "1px solid rgba(45,189,182,0.20)",
+                  }}
+                >
+                  <FileText className="h-4 w-4" style={{ color: "var(--brand-teal)" }} />
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
+                    PDF Report Preview
+                  </div>
+                  <div className="mt-0.5 text-xs" style={{ color: "var(--text-tertiary)" }}>
+                    Review the report, then print or download the PDF.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="scheduler-chip">
+                  <span>{pdfPreview.scopeLabel}</span>
+                  <span className="scheduler-chip-id">{pdfPreview.rowCount} rows</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePrintPreview}
+                  disabled={printingPreview}
+                  className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                >
+                  {printingPreview ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )}
+                  Print
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadPdfPreview}
+                  className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
+                  style={{
+                    background: "var(--brand-teal)",
+                    color: "#0A1A1A",
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download as PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div
+                className="flex flex-wrap items-center gap-2 px-5 py-3 text-xs"
+                style={{
+                  borderBottom: "1px solid var(--border-subtle)",
+                  background: "var(--bg-editor)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <span className="scheduler-chip">{pdfPreview.modeLabel}</span>
+                <span>Generated {new Date(pdfPreview.generatedAt).toLocaleString()}</span>
+                <span>Theme {typeof window !== "undefined" && localStorage.getItem("scheduler-theme") === "light" ? "Light" : "Dark"}</span>
+              </div>
+              <div className="min-h-0 flex-1 bg-white">
+                <iframe
+                  title="PDF report preview"
+                  src={pdfPreview.url}
+                  className="h-full w-full"
+                  style={{ border: 0 }}
+                />
+              </div>
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                style={{
+                  borderTop: "1px solid var(--border-subtle)",
+                  background: "var(--bg-sidebar)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <span>
+                  {pdfPreview.modeLabel === "Overview only"
+                    ? "Compact report for the chosen task set."
+                    : "Full schedule overview first, followed by time-sliced project sheets."}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrintPreview}
+                    disabled={printingPreview}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                  >
+                    {printingPreview ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
+                    Print
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadPdfPreview}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
+                    style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download as PDF
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {exportDialogOpen && (
+        <div
+          className="fixed inset-0 z-[10001] flex items-center justify-center p-4"
+          style={{ background: "rgba(10, 14, 18, 0.8)", backdropFilter: "blur(6px)" }}
+          onClick={() => setExportDialogOpen(false)}
+        >
+          <div
+            className="flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-default)",
+              boxShadow: "0 28px 72px rgba(0,0,0,0.55)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="flex items-start justify-between gap-4 px-6 py-5"
+              style={{ borderBottom: "1px solid var(--border-subtle)", background: "var(--bg-sidebar)" }}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className="flex h-10 w-10 items-center justify-center rounded-xl"
+                  style={{
+                    background: "rgba(45,189,182,0.12)",
+                    border: "1px solid rgba(45,189,182,0.20)",
+                  }}
+                >
+                  <Download className="h-4 w-4" style={{ color: "var(--brand-teal)" }} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
+                    Export Schedule
+                  </div>
+                  <div className="mt-1 text-xs" style={{ color: "var(--text-tertiary)" }}>
+                    Choose what to export, then create a PDF preview or download a data file.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportDialogOpen(false)}
+                className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+              >
+                <X className="h-3.5 w-3.5" />
+                Close
+              </button>
+            </div>
+
+            <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr]">
+              <div className="space-y-5 px-6 py-5" style={{ borderRight: "1px solid var(--border-subtle)" }}>
+                <section className="space-y-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
+                    Scope
+                  </div>
+                  <div className="grid gap-2">
+                    {[
+                      {
+                        key: "visible" as const,
+                        title: "Current view",
+                        subtitle: `${visibleTaskUids.length} visible task${visibleTaskUids.length === 1 ? "" : "s"}`,
+                        disabled: visibleTaskUids.length === 0,
+                      },
+                      {
+                        key: "selected" as const,
+                        title: "Selected task",
+                        subtitle: selectedTask ? selectedTask.name : "Select a row first",
+                        disabled: !selectedTaskUid,
+                      },
+                      {
+                        key: "checked" as const,
+                        title: "Checked tasks",
+                        subtitle:
+                          checkedTaskUids.length > 0
+                            ? `${checkedTaskUids.length} checked task${checkedTaskUids.length === 1 ? "" : "s"}`
+                            : "Use the grid checkboxes, or fill from the current view below",
+                        disabled: false,
+                      },
+                    ].map((option) => {
+                      const active = exportScope === option.key;
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          disabled={option.disabled}
+                          onClick={() => setExportScope(option.key)}
+                          className="w-full rounded-xl px-4 py-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-45"
+                          style={{
+                            background: active ? "rgba(45,189,182,0.12)" : "var(--bg-sidebar)",
+                            border: `1px solid ${active ? "rgba(45,189,182,0.35)" : "var(--border-default)"}`,
+                            boxShadow: active ? "0 0 0 1px rgba(45,189,182,0.10)" : "none",
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                                {option.title}
+                              </div>
+                              <div className="mt-1 text-xs" style={{ color: "var(--text-tertiary)" }}>
+                                {option.subtitle}
+                              </div>
+                            </div>
+                            {active ? (
+                              <div
+                                className="mt-0.5 flex h-5 w-5 items-center justify-center rounded-full"
+                                style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
+                              >
+                                <Check className="h-3 w-3" />
+                              </div>
+                            ) : null}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {checkedTaskUids.length === 0 && (
+                    <div
+                      className="flex items-center justify-between gap-3 rounded-xl px-4 py-3"
+                      style={{
+                        background: "var(--bg-sidebar)",
+                        border: "1px solid var(--border-default)",
+                      }}
+                    >
+                      <div className="text-xs leading-5" style={{ color: "var(--text-tertiary)" }}>
+                        No checked rows yet.
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          checkTasks(visibleTaskUids);
+                          setExportScope("checked");
+                        }}
+                        disabled={visibleTaskUids.length === 0}
+                        className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                      >
+                        Check current view
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
+                    Format
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {([
+                      {
+                        key: "pdf" as const,
+                        title: "PDF report",
+                        subtitle: "Preview, print, or download a client-ready report.",
+                      },
+                      {
+                        key: "xlsx" as const,
+                        title: "Excel",
+                        subtitle: "Current columns exported to spreadsheet format.",
+                      },
+                      {
+                        key: "csv" as const,
+                        title: "CSV",
+                        subtitle: "Simple flat export for quick data sharing.",
+                      },
+                      {
+                        key: "json" as const,
+                        title: "JSON",
+                        subtitle: "Structured export for round-trip integrations.",
+                      },
+                    ]).map((option) => {
+                      const active = exportFormat === option.key;
+                      return (
+                        <button
+                          key={option.key}
+                          type="button"
+                          onClick={() => setExportFormat(option.key)}
+                          className="rounded-xl px-4 py-3 text-left transition-all"
+                          style={{
+                            background: active ? "rgba(45,189,182,0.12)" : "var(--bg-sidebar)",
+                            border: `1px solid ${active ? "rgba(45,189,182,0.35)" : "var(--border-default)"}`,
+                            boxShadow: active ? "0 0 0 1px rgba(45,189,182,0.10)" : "none",
+                          }}
+                        >
+                          <div className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                            {option.title}
+                          </div>
+                          <div className="mt-1 text-xs leading-5" style={{ color: "var(--text-tertiary)" }}>
+                            {option.subtitle}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+
+              <div className="flex flex-col gap-4 px-6 py-5">
+                <div
+                  className="rounded-xl p-4"
+                  style={{ background: "var(--bg-sidebar)", border: "1px solid var(--border-default)" }}
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
+                    Export summary
+                  </div>
+                  <dl className="mt-3 space-y-2 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <dt style={{ color: "var(--text-tertiary)" }}>Scope</dt>
+                      <dd className="text-right" style={{ color: "var(--text-primary)" }}>
+                        {exportScopeLabel}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt style={{ color: "var(--text-tertiary)" }}>Format</dt>
+                      <dd style={{ color: "var(--text-primary)" }}>
+                        {exportFormat === "pdf"
+                          ? "PDF report"
+                          : exportFormat === "xlsx"
+                          ? "Excel"
+                          : exportFormat.toUpperCase()}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt style={{ color: "var(--text-tertiary)" }}>Columns</dt>
+                      <dd style={{ color: "var(--text-primary)" }}>{visibleColumnFields.length}</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div
+                  className="rounded-xl p-4 text-sm leading-6"
+                  style={{
+                    background: "rgba(45,189,182,0.08)",
+                    border: "1px solid rgba(45,189,182,0.18)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {exportFormat === "pdf"
+                    ? "PDF export opens a preview first. From there, the user can print or download the final file."
+                    : "Excel, CSV, and JSON exports download directly after the file is generated."}
+                </div>
+
+                {lastExportUrl && exportFormat !== "pdf" ? (
+                  <a
+                    href={lastExportUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="scheduler-menu-link"
+                  >
+                    Open last export
+                  </a>
+                ) : null}
+
+                <div className="mt-auto flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setExportDialogOpen(false)}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportDialogOpen(false);
+                      void runExport();
+                    }}
+                    disabled={!canExport || exporting}
+                    className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
+                    style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
+                  >
+                    {exporting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : exportFormat === "pdf" ? (
+                      <FileText className="h-3.5 w-3.5" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {exportFormat === "pdf" ? "Generate preview" : "Download export"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Children-confirm dialog ──
           Appears when the user picks "Selected task" scope on a parent
@@ -468,7 +1028,7 @@ export function ImportExportControls({
                 onClick={() => {
                   const uids = pendingChildrenExport.selfOnly;
                   setPendingChildrenExport(null);
-                  performExport(uids);
+                  void performExport(uids, "selected");
                 }}
                 className="h-9 px-4 rounded-lg text-sm font-medium transition-colors"
                 style={{
@@ -484,7 +1044,7 @@ export function ImportExportControls({
                 onClick={() => {
                   const uids = pendingChildrenExport.withChildren;
                   setPendingChildrenExport(null);
-                  performExport(uids);
+                  void performExport(uids, "selected");
                 }}
                 className="h-9 px-4 rounded-lg text-sm font-semibold transition-all"
                 style={{
@@ -510,127 +1070,21 @@ export function ImportExportControls({
         Import
       </button>
 
-      {/* ── Export dropdown ── */}
-      <div ref={exportMenuRef} className="relative">
-        <button
-          type="button"
-          onClick={() => setExportMenuOpen((v) => !v)}
-          disabled={exporting}
-          className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
-          title="Export current view"
-        >
-          {exporting
-            ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            : <Download className="h-3.5 w-3.5" />
-          }
-          Export
-          <ChevronDown className="h-3 w-3 opacity-60" />
-        </button>
-
-        {exportMenuOpen && (
-          <div
-            className="scheduler-popover fixed z-[9999] w-60"
-            style={{
-              top: (exportMenuRef.current?.getBoundingClientRect().bottom ?? 0) + 6,
-              right: window.innerWidth - (exportMenuRef.current?.getBoundingClientRect().right ?? 0),
-            }}
-          >
-            <div className="scheduler-menu-section">
-              <div className="scheduler-menu-label">Format</div>
-              <div className="flex flex-wrap gap-1.5">
-                {(["xlsx", "csv", "json", "pdf"] as const).map((fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => setExportFormat(fmt)}
-                    className={`scheduler-menu-chip ${exportFormat === fmt ? "is-active" : ""}`}
-                  >
-                    {fmt === "xlsx"
-                      ? "Excel"
-                      : fmt === "pdf"
-                      ? "PDF"
-                      : fmt.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-              {exportFormat === "pdf" && (
-                <p
-                  className="mt-2 text-[11px] leading-snug"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  Vector PDF with task list and Gantt chart side-by-side,
-                  paginated for large schedules. Text stays selectable.
-                </p>
-              )}
-            </div>
-
-            <div className="scheduler-menu-section">
-              <div className="scheduler-menu-label">Scope</div>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setExportScope("visible")}
-                  className={`scheduler-menu-chip ${exportScope === "visible" ? "is-active" : ""}`}
-                >
-                  Current view
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExportScope("selected")}
-                  disabled={!selectedTaskUid}
-                  className={`scheduler-menu-chip ${exportScope === "selected" ? "is-active" : ""}`}
-                >
-                  Selected task
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExportScope("checked")}
-                  disabled={checkedTaskUids.length === 0}
-                  className={`scheduler-menu-chip ${exportScope === "checked" ? "is-active" : ""}`}
-                  title={
-                    checkedTaskUids.length === 0
-                      ? "Tick the checkbox on rows to enable this"
-                      : `Export the ${checkedTaskUids.length} checked task${
-                          checkedTaskUids.length === 1 ? "" : "s"
-                        }`
-                  }
-                >
-                  Checked
-                  {checkedTaskUids.length > 0
-                    ? ` (${checkedTaskUids.length})`
-                    : ""}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={runExport}
-              disabled={exporting}
-              className="scheduler-menu-action"
-            >
-              {exporting
-                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                : <Download className="h-3.5 w-3.5" />
-              }
-              Export {exportFormat === "xlsx"
-                ? "Excel"
-                : exportFormat.toUpperCase()}
-            </button>
-
-            {lastExportUrl && (
-              <a
-                href={lastExportUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="scheduler-menu-link"
-              >
-                Open last export
-              </a>
-            )}
-          </div>
+      <button
+        type="button"
+        onClick={() => setExportDialogOpen(true)}
+        disabled={exporting}
+        className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
+        title="Export current view"
+      >
+        {exporting ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
         )}
-      </div>
+        Export
+        <ChevronDown className="h-3 w-3 opacity-60" />
+      </button>
 
       {/* ════════════════════════════════════════════════════════════════════
           IMPORT WIZARD DIALOG

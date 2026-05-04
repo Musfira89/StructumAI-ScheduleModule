@@ -9,7 +9,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { useMemo } from "react";
-import type { TimescaleLevel } from "@/types";
+import type { Calendar, TimescaleLevel } from "@/types";
 import {
   ZOOM_CONFIGS,
   TIMESCALE_HEADER_HEIGHT,
@@ -23,6 +23,10 @@ interface GanttTimescaleHeaderProps {
   zoom: TimescaleLevel;
   scrollLeft: number;
   viewportWidth: number;
+  /** Optional — when supplied, the day header shades non-working days
+   *  based on the calendar's workweek (so toggling Sat/Sun in the
+   *  calendar reconfigures which header columns show as weekend). */
+  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null;
 }
 
 export function GanttTimescaleHeader({
@@ -30,6 +34,7 @@ export function GanttTimescaleHeader({
   zoom,
   scrollLeft,
   viewportWidth,
+  calendar,
 }: GanttTimescaleHeaderProps) {
   const config = ZOOM_CONFIGS[zoom];
 
@@ -38,9 +43,24 @@ export function GanttTimescaleHeader({
     [dateRange, config]
   );
 
+  // The minor row depends on the calendar workweek for day-level zooms.
+  // We hash the relevant calendar shape so memoization invalidates as
+  // soon as Sat/Sun is toggled or holidays change.
+  const calendarKey = useMemo(() => {
+    if (!calendar) return "";
+    return JSON.stringify({
+      ww: calendar.workweek,
+      hol: calendar.holidays?.map((h) => h.date) ?? [],
+      exc: calendar.exceptions?.map((e) => `${e.date}:${e.is_working}`) ?? [],
+      awe: calendar.allow_weekend_work,
+    });
+  }, [calendar]);
+
   const minorTicks = useMemo(
-    () => generateMinorTicks(dateRange, config),
-    [dateRange, config]
+    () => generateMinorTicks(dateRange, config, calendar ?? null),
+    // calendarKey participates so this recomputes when toggling Sat/Sun
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dateRange, config, calendarKey]
   );
 
   const buffer = 200;

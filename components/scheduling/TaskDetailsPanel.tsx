@@ -85,11 +85,8 @@ function toInputDate(iso: string | null): string {
 
 const CONSTRAINT_LABELS: Record<string, string> = {
   ASAP: "As Soon As Possible",
-  ALAP: "As Late As Possible",
   SNET: "Start No Earlier Than",
-  SNLT: "Start No Later Than",
   FNET: "Finish No Earlier Than",
-  FNLT: "Finish No Later Than",
   MSO: "Must Start On",
   MFO: "Must Finish On",
 };
@@ -158,7 +155,7 @@ export function TaskDetailsPanel({
   const commitConstraint = useCallback(
     (type: string) => {
       const updates: Partial<TaskUpdate> = { constraint_type: type as Task["constraint_type"] };
-      if (type === "ASAP" || type === "ALAP") updates.constraint_date = null;
+      if (type === "ASAP") updates.constraint_date = null;
       onUpdateTask(task.task_uid, updates);
       setConstraintType(type as Task["constraint_type"]);
     },
@@ -201,7 +198,7 @@ export function TaskDetailsPanel({
     [task.task_uid, onUpdateTask]
   );
 
-  const needsDate = !["ASAP", "ALAP"].includes(constraintType);
+  const needsDate = constraintType !== "ASAP";
 
   const SECTIONS: { id: Section; icon: React.ReactNode; label: string }[] = [
     { id: "details",      icon: <FileText className="h-3 w-3" />,  label: "Details"      },
@@ -373,11 +370,24 @@ export function TaskDetailsPanel({
 
                 {fieldRow(
                   "Calendar",
-                  <span className="text-xs" style={{ color: "var(--text-secondary, #A1A1AA)" }}>
-                    {calendars.find(
-                      (c) => c.id === (task.calendar_id ?? calendars.find((c2) => c2.is_default)?.id)
-                    )?.name ?? "Default"}
-                  </span>
+                  <select
+                    value={task.calendar_id ?? ""}
+                    onChange={(e) =>
+                      onUpdateTask(task.task_uid, {
+                        calendar_id: e.target.value || null,
+                      })
+                    }
+                    className="h-7 w-full cursor-pointer rounded-md px-2 text-xs outline-none"
+                    style={inputStyle}
+                  >
+                    <option value="">Project default</option>
+                    {calendars.map((calendar) => (
+                      <option key={calendar.id} value={calendar.id}>
+                        {calendar.name}
+                        {calendar.is_default ? " (Default)" : ""}
+                      </option>
+                    ))}
+                  </select>
                 )}
               </>
             )}
@@ -391,11 +401,13 @@ export function TaskDetailsPanel({
             {!task.is_summary && (
               <div className="grid grid-cols-[110px_1fr] items-start gap-2 py-2">
                 <span className="pt-1 text-[11px] font-medium" style={{ color: "var(--text-tertiary, #71717A)" }}>
-                  Work on Weekends
+                  Weekend Overrides
                 </span>
                 <div className="flex flex-col gap-1.5">
                   {(["sat", "sun"] as const).map((day) => {
                     const field = day === "sat" ? "sat_work_override" : "sun_work_override";
+                    const otherField =
+                      day === "sat" ? "sun_work_override" : "sat_work_override";
                     const active = Boolean(task[field]) || Boolean(task.weekend_work_override);
                     const label = day === "sat" ? "Saturday" : "Sunday";
                     return (
@@ -404,7 +416,16 @@ export function TaskDetailsPanel({
                           type="button"
                           role="switch"
                           aria-checked={active}
-                          onClick={() => onUpdateTask(task.task_uid, { [field]: !active })}
+                          onClick={() => {
+                            const updates: Partial<TaskUpdate> = {
+                              weekend_work_override: false,
+                              [field]: !active,
+                            };
+                            if (task.weekend_work_override) {
+                              updates[otherField] = true;
+                            }
+                            onUpdateTask(task.task_uid, updates);
+                          }}
                           className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
                           style={{
                             background: active

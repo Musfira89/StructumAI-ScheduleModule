@@ -11,6 +11,25 @@ interface Envelope<T> {
   message: string;
 }
 
+function invalidateProjectSchedulerQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string
+) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["calendars", projectId] }),
+    queryClient.invalidateQueries({ queryKey: ["schedules", projectId] }),
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        Array.isArray(query.queryKey) &&
+        typeof query.queryKey[0] === "string" &&
+        ["schedule", "tasks", "dependencies", "baseline", "views"].includes(
+          query.queryKey[0]
+        ) &&
+        query.queryKey[1] === projectId,
+    }),
+  ]);
+}
+
 export function useCalendars(projectId: string) {
   return useQuery({
     queryKey: ["calendars", projectId],
@@ -58,6 +77,7 @@ export function useUpdateCalendar(projectId: string) {
       queryClient.setQueryData<Calendar[]>(["calendars", projectId], (current = []) =>
         current.map((entry) => (entry.id === calendar.id ? calendar : entry))
       );
+      void invalidateProjectSchedulerQueries(queryClient, projectId);
       toast.success("Calendar updated");
     },
     onError: (error: any) => {
@@ -77,6 +97,7 @@ export function useDeleteCalendar(projectId: string) {
       queryClient.setQueryData<Calendar[]>(["calendars", projectId], (current = []) =>
         current.filter((entry) => entry.id !== calendarId)
       );
+      void invalidateProjectSchedulerQueries(queryClient, projectId);
       toast.success("Calendar deleted");
     },
     onError: (error: any) => {

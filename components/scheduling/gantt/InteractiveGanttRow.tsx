@@ -17,6 +17,10 @@ import { Check } from "lucide-react";
 import type { Task } from "@/types";
 import { dateToX, type GanttDateRange } from "@/lib/gantt/timescale";
 import { formatDuration, formatGridDate } from "@/lib/grid-helpers";
+import {
+  isWorkingDay,
+  type CalendarData,
+} from "@/lib/scheduling/calendar-resolver";
 
 const BAR_TOP_OFFSET = 4;
 const BAR_HEIGHT = 22;
@@ -52,10 +56,7 @@ interface InteractiveGanttRowProps {
   hasChildren: boolean;
   dragState: DragState | null;
   isConnectorDragging: boolean;
-  /** Whether Saturday is a working day in the schedule's default calendar */
-  calSatWorking?: boolean;
-  /** Whether Sunday is a working day in the schedule's default calendar */
-  calSunWorking?: boolean;
+  calendarData?: CalendarData | null;
   onSelect: () => void;
   onDragStart: (taskUid: string, mode: DragMode, startX: number) => void;
   onConnectorDragStart: (taskUid: string, edge: "start" | "finish", clientX: number, clientY: number) => void;
@@ -67,18 +68,53 @@ interface InteractiveGanttRowProps {
 // the calendar's sat/sun flags AND any per-task overrides.
 function isDayWorking(
   date: Date,
-  calSatWorking: boolean,
-  calSunWorking: boolean,
+  calendarData: CalendarData | null,
   task: Task
 ): boolean {
+  const resolvedCalendar = resolveTaskCalendar(calendarData, task);
+  if (resolvedCalendar) {
+    return isWorkingDay(date, resolvedCalendar);
+  }
   const dow = date.getDay();
   if (dow === 6) { // Saturday
-    return calSatWorking || Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+    return Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
   }
   if (dow === 0) { // Sunday
-    return calSunWorking || Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+    return Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
   }
   return true; // Mon–Fri
+}
+
+function resolveTaskCalendar(
+  calendarData: CalendarData | null,
+  task: Task
+): CalendarData | null {
+  if (!calendarData) return null;
+
+  const overrideSat =
+    Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+  const overrideSun =
+    Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+
+  if (!overrideSat && !overrideSun) return calendarData;
+
+  const monWindows = calendarData.workweek.mon ?? [];
+  return {
+    ...calendarData,
+    allow_weekend_work:
+      Boolean(calendarData.allow_weekend_work) || overrideSat || overrideSun,
+    workweek: {
+      ...calendarData.workweek,
+      sat:
+        overrideSat && (calendarData.workweek.sat?.length ?? 0) === 0
+          ? monWindows
+          : calendarData.workweek.sat,
+      sun:
+        overrideSun && (calendarData.workweek.sun?.length ?? 0) === 0
+          ? monWindows
+          : calendarData.workweek.sun,
+    },
+  };
 }
 
 // Builds a list of contiguous segments across the bar's date range.
@@ -87,11 +123,8 @@ function isDayWorking(
 function buildBarSegments(
   startDate: Date,
   finishDate: Date,
-  barLeft: number,
   pxPerDay: number,
-  refStart: Date,
-  calSatWorking: boolean,
-  calSunWorking: boolean,
+  calendarData: CalendarData | null,
   task: Task
 ): Array<{ relX: number; w: number; isWorking: boolean }> {
   const MS_PER_DAY = 86_400_000;
@@ -101,12 +134,13 @@ function buildBarSegments(
 
   const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
   let segRelStart = 0;
-  let segWorking = isDayWorking(startDate, calSatWorking, calSunWorking, task);
+  let segWorking = isDayWorking(startDate, calendarData, task);
 
   for (let i = 1; i <= totalDays; i++) {
     const dayDate = new Date(startMs + i * MS_PER_DAY);
     const isLast = i === totalDays;
-    const isWorking = isLast ? segWorking : isDayWorking(dayDate, calSatWorking, calSunWorking, task);
+    const isWorking =
+      isLast ? segWorking : isDayWorking(dayDate, calendarData, task);
 
     if (isWorking !== segWorking || isLast) {
       const segEndDate = isLast ? finishDate : dayDate;
@@ -130,8 +164,7 @@ function InteractiveGanttRowInner({
   hasChildren,
   dragState,
   isConnectorDragging,
-  calSatWorking = false,
-  calSunWorking = false,
+  calendarData = null,
   onSelect,
   onDragStart,
   onConnectorDragStart,
@@ -144,6 +177,12 @@ function InteractiveGanttRowInner({
   // ── Hooks before early return ──────────────────────────────
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    // Right- and middle-click are reserved for the gantt-pan handler.
+    // Letting them through means the user can right-click-drag from
+    // anywhere — including on top of a bar — to scroll the timeline,
+    // matching the client request to "right click drag to quickly
+    // navigate left to right."
+    if (e.button === 2 || e.button === 1) return;
     if (isSummary || isMilestone) { onSelect(); return; }
     e.stopPropagation();
     e.preventDefault();
@@ -286,9 +325,11 @@ function InteractiveGanttRowInner({
   // SUMMARY — Bracket bar with label ABOVE
   // ══════════════════════════════════════════════════════════
   if (isSummary) {
-    const SUMMARY_BAR_HEIGHT = 10;
-    const TICK_WIDTH = 3;
-    const TICK_HEIGHT = 14;
+    // Thinner MS-Project–style summary bar. Client requested a leaner
+    // line — 3px main bar with proportionally smaller end-caps.
+    const SUMMARY_BAR_HEIGHT = 3;
+    const TICK_WIDTH = 2;
+    const TICK_HEIGHT = 7;
     const sy = BAR_TOP_OFFSET + BAR_HEIGHT - SUMMARY_BAR_HEIGHT;
     const criticalColor = "#F56565";
     const normalColor = "#2DBDB6";
@@ -319,18 +360,18 @@ function InteractiveGanttRowInner({
           </span>
         </div>
 
-        {/* Main horizontal bar — solid color, fully opaque */}
+        {/* Main horizontal bar — thin, solid colour */}
         <div
           className="absolute left-0 right-0"
           style={{
             top: sy,
             height: SUMMARY_BAR_HEIGHT,
             background: solidColor,
-            borderRadius: 2,
-            opacity: hovered || isSelected ? 1 : 0.85,
+            borderRadius: 1,
+            opacity: hovered || isSelected ? 1 : 0.9,
             boxShadow: isSelected
-              ? `0 0 0 2px rgba(45,189,182,0.4), 0 2px 8px rgba(0,0,0,0.3)`
-              : "0 1px 4px rgba(0,0,0,0.2)",
+              ? `0 0 0 2px rgba(45,189,182,0.35)`
+              : "none",
             transition: "opacity 0.15s ease, box-shadow 0.15s ease",
           }}
         />
@@ -397,16 +438,19 @@ function InteractiveGanttRowInner({
   const estimatedLabelWidth = labelText.length * 6.2 + 16; // rough px estimate
   const showLabelInside = barWidth >= estimatedLabelWidth;
 
-  // Non-working day segmentation: only needed when calendar has non-working
-  // weekend days and the task itself doesn't override both days.
-  const effectiveSatWorking =
-    calSatWorking || Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
-  const effectiveSunWorking =
-    calSunWorking || Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
-  const needsSegmentation = !isDragging && (!effectiveSatWorking || !effectiveSunWorking);
+  // Non-working day segmentation: honor the actual resolved calendar,
+  // including holidays, exceptions, and per-task Saturday/Sunday overrides.
+  const resolvedTaskCalendar = resolveTaskCalendar(calendarData, task);
+  const needsSegmentation = !isDragging && Boolean(resolvedTaskCalendar);
 
   const barSegments = needsSegmentation
-    ? buildBarSegments(startDate, finishDate, barLeft, pxPerDay, dateRange.refStart, calSatWorking, calSunWorking, task)
+    ? buildBarSegments(
+        startDate,
+        finishDate,
+        pxPerDay,
+        resolvedTaskCalendar,
+        task
+      )
     : null;
 
   // Determine the fill color (resolved once, used across segments)
@@ -477,17 +521,22 @@ function InteractiveGanttRowInner({
               )}
             </div>
           ) : (
-            /* Non-working gap — thin connector line at bar vertical center */
+            /* Non-working gap — render the bar as a thin line connecting
+               the working segments either side. Per client request the
+               bar should "skip" non-working days with just a connecting
+               line; we do this with a 1px line at the bar's vertical
+               midline plus a subtle dot at each end so the connection
+               reads cleanly even when the gap is one day wide. */
             <div
               key={idx}
               className="absolute pointer-events-none"
               style={{
                 left: seg.relX,
-                top: Math.floor(BAR_HEIGHT / 2) - 1,
+                top: Math.floor(BAR_HEIGHT / 2),
                 width: Math.max(seg.w, 1),
-                height: 2,
+                height: 1.5,
                 background: fillColor,
-                opacity: 0.4,
+                opacity: 0.55,
                 borderRadius: 1,
               }}
             />
@@ -688,7 +737,6 @@ export const InteractiveGanttRow = memo(InteractiveGanttRowInner, (prev, next) =
     prev.dragState === next.dragState &&
     prev.isConnectorDragging === next.isConnectorDragging &&
     prev.hasChildren === next.hasChildren &&
-    prev.calSatWorking === next.calSatWorking &&
-    prev.calSunWorking === next.calSunWorking
+    prev.calendarData === next.calendarData
   );
 });

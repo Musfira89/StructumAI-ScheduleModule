@@ -10,9 +10,8 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { FolderKanban, LayoutList, Loader2, Pencil, Check, X } from "lucide-react";
-import { useSchedule, useUpdateSchedule } from "@/hooks/useSchedule";
-import { useTasks, useDependencies } from "@/hooks/useTasks";
-import { useCalendars } from "@/hooks/useCalendar";
+import { useScheduleBootstrap, useUpdateSchedule } from "@/hooks/useSchedule";
+import { useHydrated } from "@/hooks/useHydrated";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
@@ -29,19 +28,10 @@ export default function SchedulePage({ params }: PageProps) {
   const { projectId, scheduleId } = use(params);
   const router      = useRouter();
   const queryClient = useQueryClient();
+  const hydrated = useHydrated();
 
   // ── Data queries ────────────────────────────────────────────
-  const scheduleQuery  = useSchedule(projectId, scheduleId);
-  const tasksQuery     = useTasks(projectId, scheduleId);
-  const depsQuery      = useDependencies(projectId, scheduleId);
-  const calendarsQuery = useCalendars(projectId);
-
-  // ── Hydration guard ─────────────────────────────────────────
-  // Until the cache has had a chance to hydrate from sessionStorage,
-  // behave as though we are still loading so the SSR'd HTML and the
-  // first client render are identical.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const bootstrapQuery = useScheduleBootstrap(projectId, scheduleId);
 
   // ── Inline schedule name editing ─────────────────────────────
   // ALL hooks must be declared unconditionally before any early
@@ -55,30 +45,30 @@ export default function SchedulePage({ params }: PageProps) {
   // We only overwrite if the user is not actively editing to avoid clobbering
   // in-flight keystrokes.
   useEffect(() => {
-    if (scheduleQuery.data && !editingName) {
-      setNameValue(scheduleQuery.data.name);
+    if (bootstrapQuery.data?.schedule && !editingName) {
+      setNameValue(bootstrapQuery.data.schedule.name);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scheduleQuery.data?.name]);
+  }, [bootstrapQuery.data?.schedule.name]);
 
   const startEditName = useCallback(() => {
-    setNameValue(scheduleQuery.data?.name ?? "");
+    setNameValue(bootstrapQuery.data?.schedule.name ?? "");
     setEditingName(true);
     setTimeout(() => nameInputRef.current?.select(), 0);
-  }, [scheduleQuery.data?.name]);
+  }, [bootstrapQuery.data?.schedule.name]);
 
   const commitName = useCallback(() => {
     const trimmed = nameValue.trim();
     if (!trimmed) { setEditingName(false); return; }
-    if (trimmed === scheduleQuery.data?.name) { setEditingName(false); return; }
+    if (trimmed === bootstrapQuery.data?.schedule.name) { setEditingName(false); return; }
     updateScheduleMutation.mutate({ name: trimmed });
     setEditingName(false);
-  }, [nameValue, scheduleQuery.data?.name, updateScheduleMutation]);
+  }, [bootstrapQuery.data?.schedule.name, nameValue, updateScheduleMutation]);
 
   const cancelName = useCallback(() => {
-    setNameValue(scheduleQuery.data?.name ?? "");
+    setNameValue(bootstrapQuery.data?.schedule.name ?? "");
     setEditingName(false);
-  }, [scheduleQuery.data?.name]);
+  }, [bootstrapQuery.data?.schedule.name]);
 
   // ── 404 redirect ─────────────────────────────────────────────
   // If the schedule itself 404s (deleted, stale URL, JSON store reset),
@@ -87,11 +77,14 @@ export default function SchedulePage({ params }: PageProps) {
   // would replay the same 404s. Then bounce to the schedule list with
   // a toast. The `redirected` ref makes this idempotent across the
   // multiple renders that React commits during the redirect.
-  const scheduleNotFound = isNotFoundError(scheduleQuery.error);
+  const scheduleNotFound = isNotFoundError(bootstrapQuery.error);
   const redirected = useRef(false);
   useEffect(() => {
     if (!scheduleNotFound || redirected.current) return;
     redirected.current = true;
+    queryClient.removeQueries({
+      queryKey: ["schedule-bootstrap", projectId, scheduleId],
+    });
     queryClient.removeQueries({ queryKey: ["schedule",      projectId, scheduleId] });
     queryClient.removeQueries({ queryKey: ["tasks",         projectId, scheduleId] });
     queryClient.removeQueries({ queryKey: ["dependencies",  projectId, scheduleId] });
@@ -105,60 +98,55 @@ export default function SchedulePage({ params }: PageProps) {
   }, [scheduleNotFound, projectId, scheduleId, queryClient, router]);
 
   // ── Derived loading / error state ────────────────────────────
-  const isLoading =
-    !mounted                 ||
-    scheduleQuery.isLoading  ||
-    tasksQuery.isLoading     ||
-    depsQuery.isLoading      ||
-    calendarsQuery.isLoading;
+  const isLoading = !hydrated || bootstrapQuery.isLoading;
 
-  const error =
-    scheduleQuery.error  ||
-    tasksQuery.error     ||
-    depsQuery.error      ||
-    calendarsQuery.error;
+  const error = bootstrapQuery.error;
 
   // ── Conditional renders (after all hooks) ────────────────────
   // While we redirect away from a 404'd schedule, render the same
   // loading shell rather than briefly flashing the error page.
   if (isLoading || scheduleNotFound) {
     return (
-      <div className="scheduler-shell flex flex-1 flex-col items-center justify-center gap-3">
-        <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--brand-teal)" }} />
-        <div className="text-sm" style={{ color: "var(--text-secondary)" }}>
-          {scheduleNotFound ? "Returning to schedules…" : "Loading schedule…"}
+      <div className="scheduler-shell flex h-screen flex-col overflow-hidden">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3">
+          <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--brand-teal)" }} />
+          <div className="text-sm" style={{ color: "var(--text-secondary)" }}>
+            {scheduleNotFound ? "Returning to schedules…" : "Loading schedule…"}
+          </div>
         </div>
       </div>
     );
   }
 
-  if (error || !scheduleQuery.data) {
+  if (error || !bootstrapQuery.data) {
     return (
-      <div className="scheduler-shell flex flex-1 flex-col items-center justify-center gap-4 px-8">
-        <div className="text-center">
-          <h2 className="text-lg font-semibold text-red-400">Failed to load schedule</h2>
-          <p className="mt-2 max-w-md text-sm" style={{ color: "var(--text-tertiary)" }}>
-            {(error as Error)?.message ?? "Schedule not found."}
-          </p>
-          <div className="mt-4 flex items-center justify-center gap-3">
-            <button
-              onClick={() => window.location.reload()}
-              className="rounded-lg px-4 py-2 text-sm font-medium"
-              style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
-            >
-              Retry
-            </button>
-            <Link
-              href={`/schedule/${projectId}`}
-              className="rounded-lg px-4 py-2 text-sm font-medium"
-              style={{
-                background: "var(--bg-panel)",
-                color: "var(--text-primary)",
-                border: "1px solid var(--border-default)",
-              }}
-            >
-              All Schedules
-            </Link>
+      <div className="scheduler-shell flex h-screen flex-col overflow-hidden">
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8">
+          <div className="text-center">
+            <h2 className="text-lg font-semibold text-red-400">Failed to load schedule</h2>
+            <p className="mt-2 max-w-md text-sm" style={{ color: "var(--text-tertiary)" }}>
+              {(error as Error)?.message ?? "Schedule not found."}
+            </p>
+            <div className="mt-4 flex items-center justify-center gap-3">
+              <button
+                onClick={() => window.location.reload()}
+                className="rounded-lg px-4 py-2 text-sm font-medium"
+                style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
+              >
+                Retry
+              </button>
+              <Link
+                href={`/schedule/${projectId}`}
+                className="rounded-lg px-4 py-2 text-sm font-medium"
+                style={{
+                  background: "var(--bg-panel)",
+                  color: "var(--text-primary)",
+                  border: "1px solid var(--border-default)",
+                }}
+              >
+                All Schedules
+              </Link>
+            </div>
           </div>
         </div>
       </div>
@@ -166,8 +154,8 @@ export default function SchedulePage({ params }: PageProps) {
   }
 
   // Schedule is loaded — safe to read .data directly
-  const schedule        = scheduleQuery.data;
-  const defaultCalendar = (calendarsQuery.data ?? []).find(
+  const schedule        = bootstrapQuery.data.schedule;
+  const defaultCalendar = bootstrapQuery.data.calendars.find(
     (c) => c.id === schedule.default_calendar_id
   );
 

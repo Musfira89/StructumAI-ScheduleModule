@@ -19,8 +19,9 @@ function setDependencies(
   queryClient: ReturnType<typeof useQueryClient>,
   projectId: string,
   scheduleId: string,
-  dependencies: Dependency[]
+  dependencies?: Dependency[]
 ) {
+  if (!dependencies) return;
   useDependencyStore.getState().setDependencies(dependencies);
   queryClient.setQueryData(["dependencies", projectId, scheduleId], dependencies);
 }
@@ -73,6 +74,7 @@ export function useUpdateDependency(projectId: string, scheduleId: string) {
     onSuccess: (data) => {
       setDependencies(queryClient, projectId, scheduleId, data.dependencies);
       applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      toast.success("Dependency updated");
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.message ?? "Failed to update dependency");

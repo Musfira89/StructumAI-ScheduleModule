@@ -93,10 +93,12 @@ export const dependenciesController = {
 
       // Recalc from successor (downstream propagation)
       const recalcResult = await recalculateFromTask(data.successor_task_uid);
+      const dependencies = await dependenciesRepository.findBySchedule(scheduleId);
 
       return apiCreated(
         {
           dependency: dep,
+          dependencies,
           patches: recalcResult.patches,
           affected_task_uids: recalcResult.affectedTaskUids,
           warnings: recalcResult.warnings,
@@ -131,10 +133,12 @@ export const dependenciesController = {
       if (!updated) return apiError("Update failed", 500, "INTERNAL_ERROR");
 
       const recalcResult = await recalculateFromTask(existing.successor_task_uid);
+      const dependencies = await dependenciesRepository.findBySchedule(scheduleId);
 
       return apiSuccess(
         {
           dependency: updated,
+          dependencies,
           patches: recalcResult.patches,
           affected_task_uids: recalcResult.affectedTaskUids,
           warnings: recalcResult.warnings,
@@ -166,10 +170,12 @@ export const dependenciesController = {
       if (!deleted) return apiError("Delete failed", 500, "INTERNAL_ERROR");
 
       const recalcResult = await recalculateFromTask(existing.successor_task_uid);
+      const dependencies = await dependenciesRepository.findBySchedule(scheduleId);
 
       return apiSuccess(
         {
           dependency_id: depId,
+          dependencies,
           patches: recalcResult.patches,
           affected_task_uids: recalcResult.affectedTaskUids,
           warnings: recalcResult.warnings,

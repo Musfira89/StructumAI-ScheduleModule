@@ -20,3 +20,8 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   const { projectId } = await params;
   return schedulesController.create(req, projectId);
 }
+
+export async function DELETE(req: NextRequest, { params }: RouteParams) {
+  const { projectId } = await params;
+  return schedulesController.removeAll(req, projectId);
+}

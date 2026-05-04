@@ -29,8 +29,33 @@ import { Toaster } from "sonner";
 // Old browsers will silently drop the stale entry and refetch — this
 // is the single most reliable way to clear bad cached state across
 // every user after a deploy without nuking the entire origin.
-const CACHE_KEY = "structum-query-cache-v4";
+const CACHE_KEY = "structum-query-cache-v5";
 const TTL_MS = 30 * 60 * 1000;
+const PERSISTED_QUERY_KEYS = new Set([
+  "schedule",
+  "schedule-bootstrap",
+  "schedules",
+  "calendars",
+  "baseline",
+  "views",
+  "templates",
+]);
+
+function shouldPersistQuery(queryKey: readonly unknown[], data?: unknown) {
+  const key = queryKey[0];
+  if (typeof key !== "string" || !PERSISTED_QUERY_KEYS.has(key)) {
+    return false;
+  }
+  if (key === "schedule-bootstrap") {
+    const payload = data as
+      | { tasks?: unknown[]; dependencies?: unknown[] }
+      | undefined;
+    const taskCount = payload?.tasks?.length ?? 0;
+    const dependencyCount = payload?.dependencies?.length ?? 0;
+    return taskCount <= 250 && dependencyCount <= 1000;
+  }
+  return true;
+}
 
 function createClient() {
   return new QueryClient({
@@ -96,7 +121,9 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
     const persist = () => {
       try {
         const dehydrated = dehydrate(client, {
-          shouldDehydrateQuery: (query) => query.state.status === "success",
+          shouldDehydrateQuery: (query) =>
+            query.state.status === "success" &&
+            shouldPersistQuery(query.queryKey, query.state.data),
         });
         sessionStorage.setItem(
           CACHE_KEY,
@@ -110,7 +137,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
 
     const unsubscribe = client.getQueryCache().subscribe(() => {
       if (persistTimer.current) clearTimeout(persistTimer.current);
-      persistTimer.current = setTimeout(persist, 250);
+      persistTimer.current = setTimeout(persist, 900);
     });
 
     return () => {

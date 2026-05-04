@@ -78,6 +78,28 @@ export function computeWbs(taskUid: string, tasks: Task[]) {
   return parts.join(".");
 }
 
+/**
+ * Render a lag value (number or numeric string) as the suffix appended to
+ * a predecessor token like "3FS+4" / "3FS-4" / "3FS+2h".
+ *
+ * Defensive about input shape: lag_value can arrive from the API as a
+ * `number`, a numeric string ("-4"), or `null`. The previous implementation
+ * tested `lag_value && lag_value !== 0` which mis-handled strings (`"0"`
+ * is truthy and `"0" !== 0` is true, so a zero lag would render). It also
+ * compared a possibly-string value to `0` with `>`, which works by coercion
+ * but is fragile. We now coerce explicitly.
+ */
+export function formatLagSuffix(
+  lagValue: number | string | null | undefined,
+  lagUnit: string | null | undefined
+): string {
+  const n = Number(lagValue);
+  if (!Number.isFinite(n) || n === 0) return "";
+  const sign = n > 0 ? "+" : "";
+  const unit = (lagUnit ?? "d") === "d" ? "" : (lagUnit ?? "");
+  return `${sign}${n}${unit}`;
+}
+
 export function formatPredecessorsForTask(
   taskUid: string,
   dependencies: Dependency[],
@@ -87,10 +109,7 @@ export function formatPredecessorsForTask(
     .filter((dependency) => dependency.successor_task_uid === taskUid)
     .map((dependency) => {
       const pred = taskMap.get(dependency.predecessor_task_uid);
-      const lag =
-        dependency.lag_value && dependency.lag_value !== 0
-          ? `${dependency.lag_value > 0 ? "+" : ""}${dependency.lag_value}${dependency.lag_unit}`
-          : "";
+      const lag = formatLagSuffix(dependency.lag_value, dependency.lag_unit);
       return `${pred?.display_id ?? "?"}${dependency.link_type}${lag}`;
     })
     .join(",");
@@ -105,10 +124,7 @@ export function formatSuccessorsForTask(
     .filter((dependency) => dependency.predecessor_task_uid === taskUid)
     .map((dependency) => {
       const succ = taskMap.get(dependency.successor_task_uid);
-      const lag =
-        dependency.lag_value && dependency.lag_value !== 0
-          ? `${dependency.lag_value > 0 ? "+" : ""}${dependency.lag_value}${dependency.lag_unit}`
-          : "";
+      const lag = formatLagSuffix(dependency.lag_value, dependency.lag_unit);
       return `${succ?.display_id ?? "?"}${dependency.link_type}${lag}`;
     })
     .join(",");

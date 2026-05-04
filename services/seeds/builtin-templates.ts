@@ -16,7 +16,27 @@ import type {
 const CREATED = "2025-01-01T00:00:00.000Z";
 const SYSTEM_TENANT = "__builtin__";
 
-type BpTask = Omit<TemplateBlueprintTask, "ref_id" | "parent_ref_id"> & {
+type BpTask = Pick<
+  TemplateBlueprintTask,
+  "outline_level" | "name" | "duration_minutes"
+> &
+  Partial<
+    Pick<
+      TemplateBlueprintTask,
+      | "is_milestone"
+      | "constraint_type"
+      | "notes"
+      | "area"
+      | "trade"
+      | "zone"
+      | "building"
+      | "level_floor"
+      | "work_package"
+      | "responsible_company"
+      | "is_long_lead"
+      | "is_permit_inspection"
+    >
+  > & {
   ref: string;
   parent?: string;
 };

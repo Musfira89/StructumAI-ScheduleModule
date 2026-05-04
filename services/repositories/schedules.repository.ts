@@ -109,4 +109,31 @@ export const schedulesRepository = {
       return true;
     });
   },
+
+  async archiveByProject(
+    tenantId: string,
+    projectId: string
+  ): Promise<{ deleted_count: number; deleted_ids: string[] }> {
+    return mutateData(async (data) => {
+      const deletedAt = nowIso();
+      const deletedIds: string[] = [];
+
+      for (const schedule of data.schedules) {
+        if (
+          schedule.tenant_id === tenantId &&
+          schedule.project_id === projectId &&
+          !schedule.archived_at
+        ) {
+          schedule.archived_at = deletedAt;
+          schedule.updated_at = deletedAt;
+          deletedIds.push(schedule.id);
+        }
+      }
+
+      return {
+        deleted_count: deletedIds.length,
+        deleted_ids: deletedIds,
+      };
+    });
+  },
 };

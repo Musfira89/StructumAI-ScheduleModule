@@ -218,10 +218,16 @@ export function generateMajorTicks(
 
 /**
  * Generate minor header ticks (days, weeks, months).
+ *
+ * `calendar` is optional — when supplied, the day-level minor ticks shade
+ * non-working days according to the calendar's workweek (so e.g. enabling
+ * Saturday in the calendar will un-shade Saturday columns in the header).
+ * Without a calendar, falls back to the legacy Sat/Sun-only shading.
  */
 export function generateMinorTicks(
   range: GanttDateRange,
-  config: ZoomConfig
+  config: ZoomConfig,
+  calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null
 ): MinorTick[] {
   const ticks: MinorTick[] = [];
   const { refStart, refEnd } = range;
@@ -241,7 +247,14 @@ export function generateMinorTicks(
       next.setDate(next.getDate() + 1);
       const x = dateToX(current, refStart, pxPerDay);
       const dow = current.getDay();
-      const isWeekend = dow === 0 || dow === 6;
+      // When a calendar is provided, defer the "is this a non-working
+      // day" decision to the same logic the body shading uses, so the
+      // header reconfigures whenever the user toggles Sat / Sun on or
+      // off in the Calendar Manager. This keeps header and body in sync
+      // — previously the header was hard-coded to dow === 0 || 6.
+      const isWeekend = calendar
+        ? getNonWorkingReason(current, calendar) !== null
+        : dow === 0 || dow === 6;
       ticks.push({
         date: new Date(current),
         label: `${DAY_SHORT[dow]}\n${current.getDate()}`,
@@ -331,7 +344,7 @@ export function generateNonWorkingColumns(
 
 export const generateWeekendColumns = generateNonWorkingColumns;
 
-function getNonWorkingReason(
+export function getNonWorkingReason(
   date: Date,
   calendar?: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null
 ): NonWorkingColumn["reason"] | null {

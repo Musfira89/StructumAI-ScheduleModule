@@ -504,11 +504,6 @@ export function SchedulingWorkspace({
   calendar,
   hoursPerDay = 8,
 }: WorkspaceProps) {
-  // Derive working-day flags from the default calendar's workweek so we can
-  // pass them down to each Gantt row for non-working-day gap rendering.
-  const calSatWorking = (calendar?.workweek?.sat?.length ?? 0) > 0;
-  const calSunWorking = (calendar?.workweek?.sun?.length ?? 0) > 0;
-
   const tasks = useTaskStore((s) => s.tasks) ?? [];
   const taskMap = useTaskStore((s) => s.taskMap) ?? new Map();
   const schedule = useScheduleStore((s) => s.schedule);
@@ -518,8 +513,14 @@ export function SchedulingWorkspace({
   const successorMap = useDependencyStore((s) => s.successorMap) ?? new Map();
   const selectedTaskUid = useUIStore((s) => s.selectedTaskUid);
   const selectedTaskUids = useUIStore((s) => s.selectedTaskUids) ?? [];
+  const checkedTaskUidSet = useUIStore((s) => s.checkedTaskUids) ?? new Set();
+  const checkedTaskUids = useMemo(
+    () => Array.from(checkedTaskUidSet),
+    [checkedTaskUidSet]
+  );
   const selectTask = useUIStore((s) => s.selectTask);
   const toggleTaskSelection = useUIStore((s) => s.toggleTaskSelection);
+  const checkTasks = useUIStore((s) => s.checkTasks);
   const clearSelectedTasks = useUIStore((s) => s.clearSelectedTasks);
   const collapsedTasks = useUIStore((s) => s.collapsedTasks) ?? new Set();
   const toggleExpand = useUIStore((s) => s.toggleExpand);
@@ -608,6 +609,10 @@ export function SchedulingWorkspace({
     if (loaded.length > 0) return loaded;
     return calendar ? [calendar] : [];
   }, [calendar, calendarsQuery.data]);
+  const calendarsById = useMemo(
+    () => new Map(calendars.map((entry) => [entry.id, entry])),
+    [calendars]
+  );
   const savedViews = savedViewsQuery.data ?? [];
   const hiddenBuiltInViewIds = useMemo(() => {
     const raw = schedule?.view_state?.hidden_builtin_views;
@@ -1070,13 +1075,14 @@ export function SchedulingWorkspace({
   const gridBodyRef = useRef<HTMLDivElement>(null);
   const ganttBodyRef = useRef<HTMLDivElement>(null);
   const isSyncing = useRef(false);
+  const ganttScrollRafRef = useRef<number | null>(null);
 
   // Virtualizer: gantt scroll container drives vertical scroll
   const virtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => ganttBodyRef.current,
     estimateSize: () => ROW_HEIGHT,
-    overscan: 15,
+    overscan: 10,
   });
 
   // Scroll sync: gantt drives, grid follows
@@ -1113,13 +1119,28 @@ export function SchedulingWorkspace({
     return () => observer.disconnect();
   }, [splitPx, effectivePanelWidth, activeSidePanel]);
 
+  useEffect(() => {
+    return () => {
+      if (ganttScrollRafRef.current !== null) {
+        cancelAnimationFrame(ganttScrollRafRef.current);
+      }
+    };
+  }, []);
+
   const handleGanttScrollAll = useCallback(() => {
     handleGanttScroll();
     const gantt = ganttBodyRef.current;
-    if (gantt) {
-      setGanttScrollLeft(gantt.scrollLeft);
-      setGanttViewportWidth(gantt.clientWidth);
-    }
+    if (!gantt) return;
+    if (ganttScrollRafRef.current !== null) return;
+    ganttScrollRafRef.current = window.requestAnimationFrame(() => {
+      ganttScrollRafRef.current = null;
+      setGanttScrollLeft((prev) =>
+        prev === gantt.scrollLeft ? prev : gantt.scrollLeft
+      );
+      setGanttViewportWidth((prev) =>
+        prev === gantt.clientWidth ? prev : gantt.clientWidth
+      );
+    });
   }, [handleGanttScroll]);
 
   // ── Right-click / middle-click drag to pan the Gantt horizontally ──
@@ -2056,6 +2077,73 @@ export function SchedulingWorkspace({
     [updateTaskMutation, closeRowMenu]
   );
 
+  // ── Bulk actions (operate on `selectedTaskUids`) ─────────────
+  // The multi-select toolbar previously only exposed Delete. The grid's
+  // checkbox column was effectively decorative for any other action.
+  // These helpers fire one mutation per task — the queries already
+  // collapse cache writes — and surface a single toast summarising the
+  // batch so the user gets confirmation that the bulk action ran.
+  const bulkSetFlag = useCallback(
+    (
+      uids: string[],
+      patch: Partial<TaskUpdate>,
+      verb: string
+    ) => {
+      if (uids.length === 0) return;
+      for (const uid of uids) {
+        updateTaskMutation.mutate({ taskUid: uid, patch });
+      }
+      toast.success(
+        `${verb} applied to ${uids.length} task${uids.length === 1 ? "" : "s"}`
+      );
+    },
+    [updateTaskMutation]
+  );
+
+  const bulkIndent = useCallback(
+    (uids: string[]) => {
+      if (uids.length === 0) return;
+      // Sort by current sort_order so children indent into siblings that
+      // still exist after each preceding mutation has been queued.
+      const ordered = uids
+        .map((uid) => taskMap.get(uid))
+        .filter((t): t is Task => Boolean(t))
+        .sort((a, b) => a.sort_order - b.sort_order);
+      for (const t of ordered) {
+        handleIndentOutdent(t.task_uid, true);
+      }
+    },
+    [taskMap, handleIndentOutdent]
+  );
+
+  const bulkOutdent = useCallback(
+    (uids: string[]) => {
+      if (uids.length === 0) return;
+      // Outdent leaves first so deeper levels resolve correctly.
+      const ordered = uids
+        .map((uid) => taskMap.get(uid))
+        .filter((t): t is Task => Boolean(t))
+        .sort((a, b) => b.outline_level - a.outline_level);
+      for (const t of ordered) {
+        handleIndentOutdent(t.task_uid, false);
+      }
+    },
+    [taskMap, handleIndentOutdent]
+  );
+
+  const [bulkMenuOpen, setBulkMenuOpen] = useState(false);
+  const bulkMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!bulkMenuOpen) return;
+    function handleAway(e: MouseEvent) {
+      if (!bulkMenuRef.current?.contains(e.target as Node)) {
+        setBulkMenuOpen(false);
+      }
+    }
+    window.addEventListener("mousedown", handleAway);
+    return () => window.removeEventListener("mousedown", handleAway);
+  }, [bulkMenuOpen]);
+
   /** Collect all descendant task_uids of a given parent. */
   const getDescendantUids = useCallback(
     (parentUid: string): string[] => {
@@ -2117,13 +2205,13 @@ export function SchedulingWorkspace({
 
     if (saveViewMode === "selected") {
       // Use checked tasks from the checkbox column
-      if (selectedTaskUids.length === 0) {
+      if (checkedTaskUids.length === 0) {
         toast.warning("Select tasks using checkboxes first");
         return;
       }
 
       // Check if any selected task is a parent (has children)
-      const parentUids = selectedTaskUids.filter((uid) => {
+      const parentUids = checkedTaskUids.filter((uid) => {
         return tasks.some((t) => t.parent_id === uid);
       });
 
@@ -2131,7 +2219,7 @@ export function SchedulingWorkspace({
         // Show the parent-child dialog
         setParentChildPrompt({
           parentUids,
-          allSelected: [...selectedTaskUids],
+          allSelected: [...checkedTaskUids],
           onResult: (finalUids) => {
             commitSaveView(finalUids);
             setParentChildPrompt(null);
@@ -2141,7 +2229,7 @@ export function SchedulingWorkspace({
       }
 
       // No parents — save directly with selected UIDs
-      commitSaveView([...selectedTaskUids]);
+      commitSaveView([...checkedTaskUids]);
       return;
     }
 
@@ -2150,7 +2238,7 @@ export function SchedulingWorkspace({
   }, [
     customViewName,
     saveViewMode,
-    selectedTaskUids,
+    checkedTaskUids,
     tasks,
     commitSaveView,
   ]);
@@ -2225,28 +2313,149 @@ export function SchedulingWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  selectedTaskUid && handleIndentOutdent(selectedTaskUid, true)
-                }
-                disabled={!selectedTaskUid}
+                onClick={() => {
+                  if (selectedTaskUids.length > 1) {
+                    bulkIndent(selectedTaskUids);
+                  } else if (selectedTaskUid) {
+                    handleIndentOutdent(selectedTaskUid, true);
+                  }
+                }}
+                disabled={!selectedTaskUid && selectedTaskUids.length === 0}
                 className="scheduler-toolbar-btn"
-                title="Indent selected task"
+                title={
+                  selectedTaskUids.length > 1
+                    ? `Indent ${selectedTaskUids.length} selected tasks`
+                    : "Indent selected task"
+                }
               >
                 <IndentIncrease className="h-3.5 w-3.5" />
-                <span>Indent</span>
+                <span>
+                  {selectedTaskUids.length > 1
+                    ? `Indent (${selectedTaskUids.length})`
+                    : "Indent"}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  selectedTaskUid && handleIndentOutdent(selectedTaskUid, false)
-                }
-                disabled={!selectedTaskUid}
+                onClick={() => {
+                  if (selectedTaskUids.length > 1) {
+                    bulkOutdent(selectedTaskUids);
+                  } else if (selectedTaskUid) {
+                    handleIndentOutdent(selectedTaskUid, false);
+                  }
+                }}
+                disabled={!selectedTaskUid && selectedTaskUids.length === 0}
                 className="scheduler-toolbar-btn"
-                title="Outdent selected task"
+                title={
+                  selectedTaskUids.length > 1
+                    ? `Outdent ${selectedTaskUids.length} selected tasks`
+                    : "Outdent selected task"
+                }
               >
                 <IndentDecrease className="h-3.5 w-3.5" />
-                <span>Outdent</span>
+                <span>
+                  {selectedTaskUids.length > 1
+                    ? `Outdent (${selectedTaskUids.length})`
+                    : "Outdent"}
+                </span>
               </button>
+              {/* Bulk-actions dropdown — only shown when 2+ tasks are
+                  multi-selected. Mirrors the per-row context menu so
+                  users can apply Set Milestone / Set Inspection without
+                  right-clicking each row individually. */}
+              {selectedTaskUids.length > 1 && (
+                <div ref={bulkMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setBulkMenuOpen((v) => !v)}
+                    className={`scheduler-toolbar-btn ${
+                      bulkMenuOpen ? "scheduler-btn-active" : ""
+                    }`}
+                    title={`Bulk actions for ${selectedTaskUids.length} tasks`}
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                    <span>Bulk ({selectedTaskUids.length})</span>
+                  </button>
+                  {bulkMenuOpen && (
+                    <div className="scheduler-popover absolute z-[9999] mt-1 w-[220px]">
+                      <div className="px-3 py-2 text-[10px] font-bold uppercase scheduler-subtle border-b border-[var(--sched-border)]">
+                        {selectedTaskUids.length} tasks
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bulkSetFlag(
+                            selectedTaskUids,
+                            { is_milestone: true, duration_minutes: 0 },
+                            "Set as Milestone"
+                          );
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        ✦ Set as Milestone
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bulkSetFlag(
+                            selectedTaskUids,
+                            { is_permit_inspection: true },
+                            "Set as Inspection"
+                          );
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        🔍 Set as Inspection
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bulkSetFlag(
+                            selectedTaskUids,
+                            { is_long_lead: true },
+                            "Marked Long Lead"
+                          );
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        ⏱ Mark Long-Lead
+                      </button>
+                      <div className="my-1 mx-2 h-px bg-[var(--sched-border)]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bulkSetFlag(
+                            selectedTaskUids,
+                            {
+                              is_milestone: false,
+                              is_permit_inspection: false,
+                              is_long_lead: false,
+                            },
+                            "Cleared flags"
+                          );
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        Clear flags
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearSelectedTasks();
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        Deselect all
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={handleDeleteSelectedTask}
@@ -2558,7 +2767,7 @@ export function SchedulingWorkspace({
                 visibleColumns={visibleColumns}
                 visibleTaskUids={flatRows.map((row) => row.task.task_uid)}
                 selectedTaskUid={selectedTaskUid}
-                checkedTaskUids={selectedTaskUids}
+                checkedTaskUids={checkedTaskUids}
                 showCriticalPath={showCriticalPath}
                 hoursPerDay={hoursPerDay}
               />
@@ -2584,7 +2793,7 @@ export function SchedulingWorkspace({
                   >
                     <option value="all">All Tasks</option>
                     <option value="selected">
-                      Checked ({selectedTaskUids.length})
+                      Checked ({checkedTaskUids.length})
                     </option>
                   </select>
                   <button
@@ -2592,7 +2801,7 @@ export function SchedulingWorkspace({
                     onClick={saveCurrentView}
                     disabled={
                       saveViewMode === "selected" &&
-                      selectedTaskUids.length === 0
+                      checkedTaskUids.length === 0
                     }
                     className="scheduler-toolbar-btn scheduler-toolbar-btn-compact scheduler-btn-active"
                   >
@@ -2860,6 +3069,25 @@ export function SchedulingWorkspace({
               onResize={resizeColumn}
               sortState={sortState}
               onSort={handleSort}
+              allChecked={
+                flatRows.length > 0 &&
+                flatRows.every((row) => checkedTaskUidSet.has(row.task.task_uid))
+              }
+              someChecked={flatRows.some((row) =>
+                checkedTaskUidSet.has(row.task.task_uid)
+              )}
+              onToggleAllChecked={() => {
+                const visibleTaskUids = flatRows.map((row) => row.task.task_uid);
+                const allVisibleChecked =
+                  visibleTaskUids.length > 0 &&
+                  visibleTaskUids.every((uid) => checkedTaskUidSet.has(uid));
+                if (allVisibleChecked) {
+                  clearSelectedTasks();
+                  return;
+                }
+                clearSelectedTasks();
+                checkTasks(visibleTaskUids);
+              }}
             />
           </div>
 
@@ -2910,7 +3138,7 @@ export function SchedulingWorkspace({
                       dependencies={dependencies}
                       taskMap={taskMap}
                       isSelected={selectedTaskUid === row.task.task_uid}
-                      isChecked={selectedTaskUids.includes(row.task.task_uid)}
+                      isChecked={checkedTaskUidSet.has(row.task.task_uid)}
                       hasChildren={row.hasChildren}
                       isExpanded={!collapsedTasks.has(row.task.task_uid)}
                       editingField={
@@ -2972,6 +3200,7 @@ export function SchedulingWorkspace({
                 zoom={timescale}
                 scrollLeft={ganttScrollLeft}
                 viewportWidth={ganttViewportWidth}
+                calendar={calendar}
               />
             </div>
           </div>
@@ -3106,8 +3335,11 @@ export function SchedulingWorkspace({
                           : null
                       }
                       isConnectorDragging={isConnectorDragging}
-                      calSatWorking={calSatWorking}
-                      calSunWorking={calSunWorking}
+                      calendarData={
+                        row.task.calendar_id
+                          ? calendarsById.get(row.task.calendar_id) ?? calendar ?? null
+                          : calendar ?? null
+                      }
                       onSelect={() =>
                         selectAndRevealTask(row.task.task_uid, false)
                       }
@@ -3323,30 +3555,65 @@ export function SchedulingWorkspace({
         />
       )}
 
-      {rowMenu && (
-        <GridRowContextMenu
-          x={rowMenu.x}
-          y={rowMenu.y}
-          task={rowMenu.task}
-          onIndent={() => {
-            handleIndentOutdent(rowMenu.task.task_uid, true);
-            closeRowMenu();
-          }}
-          onOutdent={() => {
-            handleIndentOutdent(rowMenu.task.task_uid, false);
-            closeRowMenu();
-          }}
-          onInsertAbove={() => insertTaskNear(rowMenu.task, "above")}
-          onInsertBelow={() => insertTaskNear(rowMenu.task, "below")}
-          onDelete={() => {
-            requestDeleteTasks([rowMenu.task.task_uid]);
-            closeRowMenu();
-          }}
-          onSetMilestone={() => setTaskMilestone(rowMenu.task)}
-          onSetInspection={() => setTaskInspection(rowMenu.task)}
-          onClose={closeRowMenu}
-        />
-      )}
+      {rowMenu && (() => {
+        // If the user right-clicked on a row that is part of an active
+        // multi-selection, treat the menu as a bulk-actions menu so all
+        // checked rows are affected at once. Otherwise it's a single-row
+        // menu as before.
+        const isBulk =
+          selectedTaskUids.length > 1 &&
+          selectedTaskUids.includes(rowMenu.task.task_uid);
+        const targets = isBulk ? selectedTaskUids : [rowMenu.task.task_uid];
+        return (
+          <GridRowContextMenu
+            x={rowMenu.x}
+            y={rowMenu.y}
+            task={rowMenu.task}
+            bulkCount={isBulk ? targets.length : 0}
+            onIndent={() => {
+              if (isBulk) bulkIndent(targets);
+              else handleIndentOutdent(rowMenu.task.task_uid, true);
+              closeRowMenu();
+            }}
+            onOutdent={() => {
+              if (isBulk) bulkOutdent(targets);
+              else handleIndentOutdent(rowMenu.task.task_uid, false);
+              closeRowMenu();
+            }}
+            onInsertAbove={() => insertTaskNear(rowMenu.task, "above")}
+            onInsertBelow={() => insertTaskNear(rowMenu.task, "below")}
+            onDelete={() => {
+              requestDeleteTasks(targets);
+              closeRowMenu();
+            }}
+            onSetMilestone={() => {
+              if (isBulk) {
+                bulkSetFlag(
+                  targets,
+                  { is_milestone: true, duration_minutes: 0 },
+                  "Set as Milestone"
+                );
+                closeRowMenu();
+              } else {
+                setTaskMilestone(rowMenu.task);
+              }
+            }}
+            onSetInspection={() => {
+              if (isBulk) {
+                bulkSetFlag(
+                  targets,
+                  { is_permit_inspection: true },
+                  "Set as Inspection"
+                );
+                closeRowMenu();
+              } else {
+                setTaskInspection(rowMenu.task);
+              }
+            }}
+            onClose={closeRowMenu}
+          />
+        );
+      })()}
       {confirmDialog && (
         <ConfirmDialog
           title={confirmDialog.title}
@@ -3587,6 +3854,7 @@ function GridRowContextMenu({
   x,
   y,
   task,
+  bulkCount = 0,
   onIndent,
   onOutdent,
   onInsertAbove,
@@ -3599,6 +3867,10 @@ function GridRowContextMenu({
   x: number;
   y: number;
   task: Task;
+  /** When > 0, the menu acts on a multi-selection of this many tasks
+   *  (the right-clicked row is one of them). The header & action labels
+   *  reflect the batch size. */
+  bulkCount?: number;
   onIndent: () => void;
   onOutdent: () => void;
   onInsertAbove: () => void;
@@ -3657,36 +3929,50 @@ function GridRowContextMenu({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="border-b border-[var(--sched-border)] px-3 py-2 text-[11px] font-bold uppercase scheduler-subtle">
-        Task {task.display_id}
+        {bulkCount > 0
+          ? `${bulkCount} tasks selected`
+          : `Task ${task.display_id}`}
       </div>
-      <button className={itemClass} onClick={onInsertAbove}>
-        Insert Above
-      </button>
-      <button className={itemClass} onClick={onInsertBelow}>
-        Insert Below
-      </button>
+      {bulkCount === 0 && (
+        <>
+          <button className={itemClass} onClick={onInsertAbove}>
+            Insert Above
+          </button>
+          <button className={itemClass} onClick={onInsertBelow}>
+            Insert Below
+          </button>
+        </>
+      )}
       <button className={itemClass} onClick={onIndent}>
-        Indent
+        {bulkCount > 0 ? `Indent ${bulkCount} tasks` : "Indent"}
       </button>
       <button className={itemClass} onClick={onOutdent}>
-        Outdent
+        {bulkCount > 0 ? `Outdent ${bulkCount} tasks` : "Outdent"}
       </button>
       <div
         className="my-1 mx-2"
         style={{ height: 1, background: "var(--sched-border)" }}
       />
       <button className={itemClass} onClick={onSetMilestone}>
-        {task.is_milestone ? "✦ Milestone (active)" : "Set as Milestone"}
+        {bulkCount > 0
+          ? `✦ Set ${bulkCount} as Milestone`
+          : task.is_milestone
+          ? "✦ Milestone (active)"
+          : "Set as Milestone"}
       </button>
       <button className={itemClass} onClick={onSetInspection}>
-        {task.is_permit_inspection ? "🔍 Inspection (active)" : "Set as Inspection"}
+        {bulkCount > 0
+          ? `🔍 Set ${bulkCount} as Inspection`
+          : task.is_permit_inspection
+          ? "🔍 Inspection (active)"
+          : "Set as Inspection"}
       </button>
       <div
         className="my-1 mx-2"
         style={{ height: 1, background: "var(--sched-border)" }}
       />
       <button className={`${itemClass} text-red-300`} onClick={onDelete}>
-        Delete
+        {bulkCount > 0 ? `Delete ${bulkCount} tasks` : "Delete"}
       </button>
     </div>
   );

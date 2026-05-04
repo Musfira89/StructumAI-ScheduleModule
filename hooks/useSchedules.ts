@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import api from "@/lib/api-client";
-import type { Schedule, ScheduleCreate } from "@/types";
+import type { Schedule, ScheduleCreate, ScheduleUpdate } from "@/types";
 
 interface Envelope<T> {
   data: T;
@@ -83,6 +83,78 @@ export function useDeleteSchedule(projectId: string) {
         return;
       }
       toast.error(error?.response?.data?.message ?? "Failed to delete schedule");
+    },
+  });
+}
+
+export function useRenameSchedule(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      scheduleId,
+      patch,
+    }: {
+      scheduleId: string;
+      patch: Pick<ScheduleUpdate, "name">;
+    }) => {
+      const response = await api.patch<Envelope<{ schedule: Schedule }>>(
+        `/projects/${projectId}/schedules/${scheduleId}`,
+        patch
+      );
+      return response.data.data.schedule;
+    },
+    onMutate: () => {
+      toast.loading("Renaming schedule...", { id: "schedule-rename" });
+    },
+    onSuccess: (updatedSchedule) => {
+      toast.dismiss("schedule-rename");
+      queryClient.setQueryData<Schedule[]>(
+        ["schedules", projectId],
+        (current = []) =>
+          current.map((schedule) =>
+            schedule.id === updatedSchedule.id ? updatedSchedule : schedule
+          )
+      );
+      queryClient.setQueryData(
+        ["schedule", projectId, updatedSchedule.id],
+        updatedSchedule
+      );
+      toast.success("Schedule renamed");
+    },
+    onError: (error: any) => {
+      toast.dismiss("schedule-rename");
+      toast.error(error?.response?.data?.message ?? "Failed to rename schedule");
+    },
+  });
+}
+
+export function useDeleteAllSchedules(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const response = await api.delete<
+        Envelope<{ deleted_count: number; deleted_ids: string[] }>
+      >(`/projects/${projectId}/schedules?all=true`);
+      return response.data.data;
+    },
+    onMutate: () => {
+      toast.loading("Deleting all schedules...", { id: "schedule-delete-all" });
+    },
+    onSuccess: (result) => {
+      toast.dismiss("schedule-delete-all");
+      queryClient.setQueryData<Schedule[]>(["schedules", projectId], []);
+      for (const scheduleId of result.deleted_ids ?? []) {
+        queryClient.removeQueries({ queryKey: ["schedule", projectId, scheduleId] });
+      }
+      toast.success(
+        result.deleted_count > 0
+          ? `${result.deleted_count} schedules deleted`
+          : "No schedules needed deleting"
+      );
+    },
+    onError: (error: any) => {
+      toast.dismiss("schedule-delete-all");
+      toast.error(error?.response?.data?.message ?? "Failed to delete schedules");
     },
   });
 }

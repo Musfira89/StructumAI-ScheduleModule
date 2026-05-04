@@ -36,9 +36,23 @@ export const STORAGE_DIR = path.join(process.cwd(), "db", "data");
 export const STORAGE_FILE = path.join(STORAGE_DIR, "scheduler.json");
 
 let writeQueue = Promise.resolve();
+let memoryCache: SchedulerData | null = null;
+let memoryCacheMtimeMs = 0;
 
 export async function readData(): Promise<SchedulerData> {
   await ensureDataFile();
+
+  try {
+    const stat = await fs.stat(STORAGE_FILE);
+    if (memoryCache && stat.mtimeMs === memoryCacheMtimeMs) {
+      return memoryCache;
+    }
+    memoryCacheMtimeMs = stat.mtimeMs;
+  } catch {
+    memoryCache = null;
+    memoryCacheMtimeMs = 0;
+  }
+
   const raw = await fs.readFile(STORAGE_FILE, "utf8");
 
   // Empty file → seed once. (Truly empty, not corrupt.)
@@ -108,6 +122,7 @@ export async function readData(): Promise<SchedulerData> {
   if (normalized !== parsed) {
     await writeRaw(normalized);
   }
+  memoryCache = normalized;
   return normalized;
 }
 
@@ -163,7 +178,15 @@ async function ensureDataFile() {
 }
 
 async function writeRaw(data: SchedulerData) {
-  await fs.writeFile(STORAGE_FILE, JSON.stringify(data, null, 2), "utf8");
+  const payload = JSON.stringify(data);
+  await fs.writeFile(STORAGE_FILE, payload, "utf8");
+  try {
+    const stat = await fs.stat(STORAGE_FILE);
+    memoryCacheMtimeMs = stat.mtimeMs;
+  } catch {
+    memoryCacheMtimeMs = Date.now();
+  }
+  memoryCache = data;
 }
 
 function normalizeTenantIds(data: SchedulerData): SchedulerData {
@@ -246,6 +269,7 @@ function createSeedData(): SchedulerData {
     exceptions: [],
     hours_per_day: 8,
     timezone: "UTC",
+    allow_weekend_work: false,
     archived_at: null,
     created_at: timestamp,
     updated_at: timestamp,
@@ -316,6 +340,9 @@ function createSeedData(): SchedulerData {
       responsible_company: input.responsible_company ?? null,
       is_long_lead: Boolean(input.is_long_lead),
       is_permit_inspection: Boolean(input.is_permit_inspection),
+      weekend_work_override: false,
+      sat_work_override: false,
+      sun_work_override: false,
       archived_at: null,
       created_at: timestamp,
       updated_at: timestamp,

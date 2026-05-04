@@ -15,6 +15,8 @@ import {
 import { createScheduleSchema, updateScheduleSchema } from "@/lib/validation/schemas";
 import { schedulesRepository } from "@/services/repositories/schedules.repository";
 import { calendarsRepository } from "@/services/repositories/calendars.repository";
+import { tasksRepository } from "@/services/repositories/tasks.repository";
+import { dependenciesRepository } from "@/services/repositories/dependencies.repository";
 import { recalculateSchedule } from "@/services/recalc.service";
 import { ZodError } from "zod";
 
@@ -69,6 +71,36 @@ export const schedulesController = {
       const schedule = await schedulesRepository.findByProjectAndId(ctx.tenantId, projectId, scheduleId);
       if (!schedule) return apiNotFound("Schedule");
       return apiSuccess({ schedule });
+    } catch (err) {
+      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+    }
+  },
+
+  /**
+   * GET /api/v1/projects/:projectId/schedules/:scheduleId/bootstrap
+   * Loads the workspace in one round-trip so the client can prime
+   * schedule, task, dependency, and calendar caches at once.
+   */
+  async bootstrap(req: NextRequest, projectId: string, scheduleId: string) {
+    try {
+      const ctx = getRequestContext(req);
+      const schedule = await schedulesRepository.findByProjectAndId(
+        ctx.tenantId,
+        projectId,
+        scheduleId
+      );
+      if (!schedule) return apiNotFound("Schedule");
+
+      const [tasks, dependencies, calendars] = await Promise.all([
+        tasksRepository.findBySchedule(scheduleId),
+        dependenciesRepository.findBySchedule(scheduleId),
+        calendarsRepository.findByProject(ctx.tenantId, projectId),
+      ]);
+
+      return apiSuccess(
+        { schedule, tasks, dependencies, calendars },
+        "Workspace bootstrap loaded"
+      );
     } catch (err) {
       return apiError((err as Error).message, 500, "INTERNAL_ERROR");
     }
@@ -132,6 +164,31 @@ export const schedulesController = {
       const archived = await schedulesRepository.archive(scheduleId);
       if (!archived) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ schedule_id: scheduleId }, "Schedule deleted");
+    } catch (err) {
+      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+    }
+  },
+
+  /**
+   * DELETE /api/v1/projects/:projectId/schedules?all=true
+   * Archives every schedule in the project.
+   */
+  async removeAll(req: NextRequest, projectId: string) {
+    try {
+      const all = req.nextUrl.searchParams.get("all");
+      if (all !== "true" && all !== "1") {
+        return apiError("Specify ?all=true to delete all schedules", 400, "BULK_DELETE_FLAG_REQUIRED");
+      }
+
+      const ctx = getRequestContext(req);
+      const result = await schedulesRepository.archiveByProject(ctx.tenantId, projectId);
+
+      return apiSuccess(
+        result,
+        result.deleted_count > 0
+          ? `Deleted ${result.deleted_count} schedules`
+          : "No active schedules to delete"
+      );
     } catch (err) {
       return apiError((err as Error).message, 500, "INTERNAL_ERROR");
     }

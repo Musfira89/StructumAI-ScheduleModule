@@ -20,6 +20,8 @@ type Theme = "dark" | "light";
 
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "dark";
+  const attrTheme = document.documentElement.getAttribute("data-theme");
+  if (attrTheme === "light") return "light";
   return (localStorage.getItem(STORAGE_KEY) as Theme | null) ?? "dark";
 }
 

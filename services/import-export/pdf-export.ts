@@ -205,6 +205,8 @@ export interface SchedulePdfInput {
   /** When true, generates a white-background report that matches the
    * web UI's light mode. Defaults to false (dark mode). */
   lightMode?: boolean;
+  /** Whether to append detailed continuation pages after the overview. */
+  detailPages?: boolean;
 }
 
 /**
@@ -221,6 +223,8 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     ? new Set(input.selectedTaskUids)
     : null;
   const rows = filterSet ? allRows.filter((t) => filterSet.has(t.task_uid)) : allRows;
+  const isSubsetExport =
+    Boolean(filterSet && filterSet.size > 0 && filterSet.size < allRows.length);
 
   const doc = new PDFDocument({
     size: [PAGE.width, PAGE.height],
@@ -266,19 +270,27 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
 
   // ── Day-by-day slice pages ────────────────────────────────────
   // Each slice page covers DAYS_PER_SLICE calendar days of the full
-  // project timeline. The zoom level is set so individual days are
-  // visible. Every task that starts or is in-progress during the
-  // slice is shown; the gantt is clipped to the slice window.
-  const DAYS_PER_SLICE = 14; // 2-week windows
+  // project timeline. We use 7 — one calendar week per page — so the
+  // detail pages truly read as a "day-by-day view of the whole
+  // project" (client requirement). At a 7-day slice over an A3-wide
+  // gantt, each day gets ~120 pt of horizontal space, more than
+  // enough to show day labels, weekend shading, and bar progress.
+  const DAYS_PER_SLICE = 7;
   const totalProjectDays = fullRange.totalDays;
-  const sliceCount = Math.ceil(totalProjectDays / DAYS_PER_SLICE);
+  const sliceCount = input.detailPages && !isSubsetExport && rows.length >= 20
+    ? Math.ceil(totalProjectDays / DAYS_PER_SLICE)
+    : 0;
 
   // Pixel-per-day for the zoomed slice pages (fills ganttWidth with DAYS_PER_SLICE days)
   const slicePxPerDay = ganttWidth / DAYS_PER_SLICE;
 
-  // Total page count: 1 overview + N row-overflow pages + M slice pages
+  // Total page count: overview pages + every time-slice rendered across the
+  // full task list. Slice pages intentionally keep the whole project row
+  // order so each subsequent page is a horizontal continuation, not a
+  // filtered subset that drops inactive tasks.
   const overviewPageCount = Math.max(1, Math.ceil(rows.length / rowsPerPage));
-  const totalPages = overviewPageCount + sliceCount;
+  const slicePageCount = Math.max(1, Math.ceil(rows.length / rowsPerPage));
+  const totalPages = overviewPageCount + sliceCount * slicePageCount;
 
   // ── Helper: render one full page layout ──────────────────────
   function renderPage(
@@ -314,12 +326,15 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
   }
 
   // ── Page 1…N: Overview (all tasks, full timeline) ─────────────
+  let pageCursor = 0;
+
   for (let p = 0; p < overviewPageCount; p++) {
     const pageRows = rows.slice(p * rowsPerPage, (p + 1) * rowsPerPage);
     const subtitle = overviewPageCount > 1
       ? `Overview — part ${p + 1} of ${overviewPageCount}`
       : "Full Schedule Overview";
-    renderPage(p, p + 1, pageRows.map(t => t), fullRange, subtitle);
+    renderPage(pageCursor, pageCursor + 1, pageRows.map((t) => t), fullRange, subtitle);
+    pageCursor++;
   }
 
   // ── Page N+1…end: Day-by-day slices ──────────────────────────
@@ -335,14 +350,6 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     sliceEnd.setDate(sliceEnd.getDate() + sliceEndOffset);
     sliceEnd.setHours(23, 59, 59, 999);
 
-    // Tasks visible in this slice: any task that overlaps the window
-    const sliceRows = rows.filter((t) => {
-      if (!t.start_at && !t.finish_at) return false;
-      const ts = t.start_at ? new Date(t.start_at) : new Date(t.finish_at!);
-      const tf = t.finish_at ? new Date(t.finish_at) : ts;
-      return ts <= sliceEnd && tf >= sliceStart;
-    });
-
     const sliceRange: DateRange = {
       refStart:  sliceStart,
       refEnd:    sliceEnd,
@@ -351,15 +358,17 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     };
 
     const sliceLabel = formatSliceLabel(sliceStart, sliceEnd);
-    const pageNum = overviewPageCount + s + 1;
 
-    // Paginate slice rows if there are more than fit on one page
-    const slicePageCount = Math.max(1, Math.ceil(sliceRows.length / rowsPerPage));
+    // Every slice repeats the full project row order and only changes the
+    // visible time window, which makes the PDF read like printed Gantt sheets.
     for (let sp = 0; sp < slicePageCount; sp++) {
-      const pageRows = sliceRows.slice(sp * rowsPerPage, (sp + 1) * rowsPerPage);
-      const subtitle = `${sliceLabel}${slicePageCount > 1 ? ` — part ${sp + 1}` : ""}`;
-      const globalPageIdx = overviewPageCount + s * slicePageCount + sp;
-      renderPage(globalPageIdx, overviewPageCount + s + 1, pageRows, sliceRange, subtitle);
+      const pageRows = rows.slice(sp * rowsPerPage, (sp + 1) * rowsPerPage);
+      const subtitle =
+        slicePageCount > 1
+          ? `${sliceLabel} — rows ${sp + 1} of ${slicePageCount}`
+          : sliceLabel;
+      renderPage(pageCursor, pageCursor + 1, pageRows, sliceRange, subtitle);
+      pageCursor++;
     }
   }
 
@@ -526,6 +535,9 @@ function drawTimescaleAndShading(
     )
     .fill(COLOR.timescaleAlt);
 
+  const showDayLabels = range.pxPerDay >= 22;
+  const showWeekLabels = !showDayLabels && range.pxPerDay * 7 >= 42;
+
   // ── Major ticks (months) ──
   const monthCursor = new Date(range.refStart.getFullYear(), range.refStart.getMonth(), 1);
   // Vertically centre the month label inside the major strip.
@@ -559,7 +571,6 @@ function drawTimescaleAndShading(
   // ── Minor ticks (week starts — Mondays) ──
   const minorLabelY = headerBottom + TIMESCALE_MAJOR_HEIGHT
     + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
-  doc.font("Helvetica").fontSize(7.5).fillColor(COLOR.textMuted);
   const weekCursor = new Date(range.refStart);
   weekCursor.setHours(0, 0, 0, 0);
   const dow = weekCursor.getDay();
@@ -567,21 +578,25 @@ function drawTimescaleAndShading(
   weekCursor.setDate(weekCursor.getDate() + daysToMonday);
   while (weekCursor < range.refEnd) {
     const x = left + dayOffset(weekCursor, range.refStart) * range.pxPerDay;
-    if (x >= left) {
+    if (x >= left && showWeekLabels) {
       const label = `${MONTHS_SHORT[weekCursor.getMonth()]} ${weekCursor.getDate()}`;
-      doc.text(label, x + 4, minorLabelY, {
-        width: Math.max(20, range.pxPerDay * 7 - 8),
-        align: "left",
-        lineBreak: false,
-      });
-      if (x > left) {
-        doc
-          .strokeColor(COLOR.border)
-          .lineWidth(0.25)
-          .moveTo(x, headerBottom + TIMESCALE_MAJOR_HEIGHT)
-          .lineTo(x, bodyBottom)
-          .stroke();
-      }
+      doc
+        .font("Helvetica")
+        .fontSize(7.5)
+        .fillColor(COLOR.textMuted)
+        .text(label, x + 4, minorLabelY, {
+          width: Math.max(20, range.pxPerDay * 7 - 8),
+          align: "left",
+          lineBreak: false,
+        });
+    }
+    if (x > left) {
+      doc
+        .strokeColor(showDayLabels ? COLOR.borderStrong : COLOR.border)
+        .lineWidth(showDayLabels ? 0.4 : 0.25)
+        .moveTo(x, headerBottom + TIMESCALE_MAJOR_HEIGHT)
+        .lineTo(x, bodyBottom)
+        .stroke();
     }
     weekCursor.setDate(weekCursor.getDate() + 7);
   }
@@ -589,7 +604,7 @@ function drawTimescaleAndShading(
   // ── Individual day lines (only when pxPerDay is large enough to be readable) ──
   // At ≥20px/day, draw a light vertical line for every day. This gives the
   // day-by-day slice pages the same grid appearance as the web Gantt.
-  if (range.pxPerDay >= 20) {
+  if (showDayLabels) {
     const dayCursor = new Date(range.refStart);
     dayCursor.setHours(0, 0, 0, 0);
     for (let di = 0; di < range.totalDays; di++) {
@@ -599,15 +614,17 @@ function drawTimescaleAndShading(
       const dow = dayCursor.getDay();
       // Draw the date number in the minor timescale row
       const dayLabel = String(dayCursor.getDate());
-      doc
-        .font("Helvetica")
-        .fontSize(6.5)
-        .fillColor(dow === 0 || dow === 6 ? COLOR.textMuted : COLOR.text)
-        .text(dayLabel, dx + 2, headerBottom + TIMESCALE_MAJOR_HEIGHT + 4, {
-          width: range.pxPerDay - 4,
-          align: "left",
-          lineBreak: false,
-        });
+      if (range.pxPerDay >= 28 || di % 2 === 0) {
+        doc
+          .font("Helvetica")
+          .fontSize(7)
+          .fillColor(dow === 0 || dow === 6 ? COLOR.textMuted : COLOR.text)
+          .text(dayLabel, dx, headerBottom + TIMESCALE_MAJOR_HEIGHT + 5, {
+            width: range.pxPerDay,
+            align: "center",
+            lineBreak: false,
+          });
+      }
       // Thin vertical day divider
       doc
         .strokeColor(COLOR.border)
@@ -778,28 +795,30 @@ function drawRows(
         .fillColor(isCritical ? COLOR.critical : COLOR.milestone)
         .fill();
     } else if (isSummary) {
-      // Thick bracket bar
+      // Thin summary bracket bar so container tasks don't overpower leaf bars.
       const sumColor = isCritical ? COLOR.critical : COLOR.summary;
+      const summaryHeight = 6;
+      const summaryY = by + 3;
       doc
-        .roundedRect(cx0, by + 2, cw, BAR_HEIGHT - 4, 1)
+        .roundedRect(cx0, summaryY, cw, summaryHeight, 1)
         .fillColor(sumColor)
         .fill();
       // Down-tick brackets
       doc.fillColor(sumColor);
       doc
-        .moveTo(cx0, by + BAR_HEIGHT - 4)
-        .lineTo(cx0 + 3, by + BAR_HEIGHT - 4)
-        .lineTo(cx0, by + BAR_HEIGHT)
+        .moveTo(cx0, summaryY + summaryHeight - 1)
+        .lineTo(cx0 + 2, summaryY + summaryHeight - 1)
+        .lineTo(cx0, summaryY + summaryHeight + 3)
         .closePath()
         .fill();
       doc
-        .moveTo(cx1, by + BAR_HEIGHT - 4)
-        .lineTo(cx1 - 3, by + BAR_HEIGHT - 4)
-        .lineTo(cx1, by + BAR_HEIGHT)
+        .moveTo(cx1, summaryY + summaryHeight - 1)
+        .lineTo(cx1 - 2, summaryY + summaryHeight - 1)
+        .lineTo(cx1, summaryY + summaryHeight + 3)
         .closePath()
         .fill();
       // Summary task name — shown to the right of the bracket.
-      const sumTextY = by + (BAR_HEIGHT - 8) / 2;
+      const sumTextY = summaryY - 1;
       const sumLabelX = cx1 + 5;
       const sumLabelW = ganttRight - sumLabelX - 4;
       if (sumLabelW > 30) {
