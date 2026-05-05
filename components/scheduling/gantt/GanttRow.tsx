@@ -203,10 +203,17 @@ function GanttRowInner({
           />
         )}
 
-        {/* Bar label (if wide enough) */}
+        {/* Bar label (if wide enough). White text on the teal/red bar
+            reads cleanly in both light and dark themes. */}
         {barWidth > 60 && (
           <div className="absolute inset-0 flex items-center px-2">
-            <span className="truncate text-[10px] font-medium text-white drop-shadow-sm">
+            <span
+              className="truncate text-[10px] font-semibold"
+              style={{
+                color: "#FFFFFF",
+                textShadow: "0 1px 2px rgba(0,0,0,0.45)",
+              }}
+            >
               {task.name}
             </span>
           </div>

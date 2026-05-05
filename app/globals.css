@@ -1438,3 +1438,63 @@
       shell that was visible behind the print preview created blank
       pages once the on-screen viewport ran out, which is what users
       saw as the "white space at the bottom" of the print preview. */
+
+   /* ═══════════════════════════════════════════════════════════════
+      GANTT THEME POLISH — both modes
+      Targeted refinements after client feedback that the chart
+      "doesn't look good" in either theme. Touches non-working day
+      shading, the right-click pan cursor affordance, and bar
+      contrast — without disturbing layout/positioning logic.
+      ═══════════════════════════════════════════════════════════════ */
+
+   /* Right-click drag pan cursor — added by Schedulingworkspace's
+      pointer handlers (sets element.style.cursor = "grabbing"). The
+      class-based fallback below kicks in for environments where
+      direct style assignment is blocked. */
+   .scheduler-gantt-body.is-panning,
+   .scheduler-gantt-body.is-panning * {
+     cursor: grabbing !important;
+     user-select: none;
+   }
+
+   /* Slightly punchier non-working stripe contrast in dark mode so
+      the "skipped" segments on bars read as gaps even at week zoom. */
+   :root .scheduler-gantt-body {
+     --gantt-nonworking-a: rgba(15, 23, 42, 0.62);
+     --gantt-nonworking-b: rgba(15, 23, 42, 0.40);
+   }
+
+   /* In light mode the stripe on white needs a very subtle warm gray
+      so bars stay the visual focus while non-workdays stay legible. */
+   [data-theme="light"] .scheduler-gantt-body {
+     --gantt-nonworking-a: rgba(15, 23, 42, 0.060);
+     --gantt-nonworking-b: rgba(15, 23, 42, 0.030);
+   }
+
+   /* Today line — slightly bolder in light mode (was washing out on
+      white surfaces). */
+   [data-theme="light"] .gantt-today-line {
+     background: var(--gantt-today);
+     box-shadow: 0 0 0 0.5px rgba(217, 119, 6, 0.35);
+   }
+
+   /* Bar drop shadow softens correctly per theme — dark mode keeps
+      the deep shadow; light mode gets a much lighter one so bars
+      don't look like pasted stickers. Override is class-scoped to
+      avoid touching milestones/summaries. */
+   [data-theme="light"] .scheduler-gantt-body .gantt-task-bar {
+     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10);
+     border-color: rgba(45, 189, 182, 0.35);
+   }
+
+   [data-theme="light"] .scheduler-gantt-body .gantt-task-bar.gantt-critical {
+     box-shadow: 0 1px 3px rgba(220, 38, 38, 0.18);
+     border-color: rgba(220, 38, 38, 0.40);
+   }
+
+   /* Connector handles — slightly more visible against light bg */
+   [data-theme="light"] .gantt-connector-handle {
+     background: #FFFFFF;
+     border-color: var(--brand-teal-muted);
+     box-shadow: 0 0 0 2px rgba(45, 189, 182, 0.20);
+   }

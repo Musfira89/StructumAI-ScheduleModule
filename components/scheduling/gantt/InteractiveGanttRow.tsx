@@ -287,12 +287,15 @@ function InteractiveGanttRowInner({
             <Check className="h-3 w-3 text-white drop-shadow" strokeWidth={3} />
           </div>
         )}
-        {/* Label to the right */}
+        {/* Milestone label — theme-aware text colour. */}
         <div
           className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap"
           style={{ left: size / 2 + 8 }}
         >
-          <span className="text-[10px] font-medium text-[var(--text-secondary,#A3BFBF)] drop-shadow-sm">
+          <span
+            className="text-[10px] font-medium"
+            style={{ color: "var(--text-primary)" }}
+          >
             {task.name}
           </span>
         </div>
@@ -352,8 +355,7 @@ function InteractiveGanttRowInner({
           <span
             className="truncate text-[10px] font-semibold"
             style={{
-              color: isCritical ? criticalColor : "var(--text-primary, #F1F5F5)",
-              textShadow: "0 1px 3px rgba(0,0,0,0.5)",
+              color: isCritical ? criticalColor : "var(--text-primary)",
             }}
           >
             {task.name}
@@ -385,7 +387,8 @@ function InteractiveGanttRowInner({
               left: 0,
               width: Math.min(progressWidth, barWidth),
               height: SUMMARY_BAR_HEIGHT,
-              background: "rgba(0,0,0,0.3)",
+              background: "var(--gantt-progress-fill, rgba(0,0,0,0.3))",
+              opacity: 0.9,
               borderRadius: "2px 0 0 2px",
             }}
           />
@@ -514,7 +517,7 @@ function InteractiveGanttRowInner({
                   className="absolute left-0 top-0 h-full"
                   style={{
                     width: Math.min(progressWidth - seg.relX, seg.w),
-                    background: "rgba(0,0,0,0.22)",
+                    background: "var(--gantt-progress-fill, rgba(0,0,0,0.22))",
                     borderRadius: "inherit",
                   }}
                 />
@@ -561,7 +564,7 @@ function InteractiveGanttRowInner({
               className="absolute left-0 top-0 h-full"
               style={{
                 width: progressWidth,
-                background: "rgba(0,0,0,0.22)",
+                background: "var(--gantt-progress-fill, rgba(0,0,0,0.22))",
                 borderRadius: "4px 0 0 4px",
               }}
             />
@@ -569,22 +572,34 @@ function InteractiveGanttRowInner({
         </div>
       )}
 
-      {/* Label INSIDE bar — shown over the first working segment */}
+      {/* Label INSIDE bar — white text with a soft shadow keeps it
+          legible on the teal bar AND on the darker teal progress
+          overlay, in both light and dark themes. */}
       {showLabelInside && (
         <div className="pointer-events-none absolute inset-0 flex items-center px-2">
-          <span className="truncate text-[10.5px] font-medium text-white drop-shadow-sm">
+          <span
+            className="truncate text-[10.5px] font-semibold"
+            style={{
+              color: "#FFFFFF",
+              textShadow: "0 1px 2px rgba(0,0,0,0.45)",
+            }}
+          >
             {labelText}
           </span>
         </div>
       )}
 
-      {/* Label OUTSIDE bar (to the right) when bar is too narrow */}
+      {/* Label OUTSIDE bar (to the right) when bar is too narrow.
+          Theme-aware text colour so it's readable in light mode. */}
       {!showLabelInside && (
         <div
           className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap"
           style={{ left: barWidth + 6 }}
         >
-          <span className="text-[10px] font-medium text-[var(--text-secondary,#A3BFBF)]">
+          <span
+            className="text-[10px] font-medium"
+            style={{ color: "var(--text-secondary)" }}
+          >
             {labelText}
           </span>
         </div>
