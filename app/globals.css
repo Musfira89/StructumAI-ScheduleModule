@@ -120,6 +120,8 @@
      /* ── Gantt bar colors ── */
      --gantt-bar:             #2DBDB6;
      --gantt-bar-hover:       #35D1C9;
+     --gantt-inspection:      #F59E0B;
+     --gantt-inspection-hover:#FBBF24;
      --gantt-critical:        #F56565;
      --gantt-critical-hover:  #FC8181;
      --gantt-summary:         #2DBDB6;
@@ -212,7 +214,7 @@
 
      /* ── Text hierarchy ── */
      --text-primary:    #111827;
-     --text-secondary:  #374151;
+     --text-secondary:  #111827;
      --text-tertiary:   #6B7280;
      --text-disabled:   #9CA3AF;
      --text-bright:     #030712;
@@ -243,6 +245,8 @@
      /* ── Gantt bars — critical deepened for contrast on white ── */
      --gantt-bar:             #2DBDB6;
      --gantt-bar-hover:       #26A8A2;
+     --gantt-inspection:      #D97706;
+     --gantt-inspection-hover:#F59E0B;
      --gantt-critical:        #DC2626;   /* WCAG AA on #FFFFFF: 5.74:1 */
      --gantt-critical-hover:  #EF4444;
      --gantt-summary:         #2DBDB6;

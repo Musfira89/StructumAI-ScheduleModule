@@ -67,9 +67,19 @@ export function getWorkingWindows(
   const dayKey = DAY_KEYS[dayOfWeek];
   const windows = calendar.workweek[dayKey] ?? [];
 
-  // If weekend day has no windows but allow_weekend_work is on,
-  // fall back to Monday's pattern
-  if (windows.length === 0 && (dayOfWeek === 0 || dayOfWeek === 6) && calendar.allow_weekend_work) {
+  // Legacy/global weekend flag: only fall back to Monday's pattern when
+  // BOTH weekend days are otherwise empty. This preserves old
+  // "work weekends" behavior without breaking the newer day-specific
+  // Saturday/Sunday controls.
+  const hasExplicitWeekendPattern =
+    (calendar.workweek.sat?.length ?? 0) > 0 ||
+    (calendar.workweek.sun?.length ?? 0) > 0;
+  if (
+    windows.length === 0 &&
+    (dayOfWeek === 0 || dayOfWeek === 6) &&
+    calendar.allow_weekend_work &&
+    !hasExplicitWeekendPattern
+  ) {
     return calendar.workweek.mon ?? [];
   }
 

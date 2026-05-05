@@ -31,6 +31,7 @@ const exportSchema = z.object({
   columns: z.array(z.string()).default([]),
   task_uids: z.array(z.string().uuid()).optional(),
   hours_per_day: z.number().optional(),
+  timescale: z.enum(["day", "week", "month", "quarter"]).optional(),
   /** Mirrors the on-screen Critical Path toggle. PDF only paints bars
    * red when this is true. */
   show_critical_path: z.boolean().optional().default(false),
@@ -142,12 +143,13 @@ export const importExportController = {
       // formats keep the existing upload-and-return-URL flow because
       // they're often re-shared or revisited.
       if (body.format === "pdf") {
-        const [tasks, dependencies, calendar] = await Promise.all([
+        const [tasks, dependencies, calendar, calendars] = await Promise.all([
           tasksRepository.findBySchedule(scheduleId),
           dependenciesRepository.findBySchedule(scheduleId),
           schedule.default_calendar_id
             ? calendarsRepository.findById(schedule.default_calendar_id)
             : calendarsRepository.findDefault(ctx.tenantId, projectId),
+          calendarsRepository.findByProject(ctx.tenantId, projectId),
         ]);
         const hoursPerDay = body.hours_per_day ?? calendar?.hours_per_day ?? 8;
 
@@ -156,11 +158,13 @@ export const importExportController = {
           tasks,
           dependencies,
           calendar: calendar ?? null,
+          calendars,
           hoursPerDay,
           selectedTaskUids: body.task_uids ?? null,
           showCriticalPath: body.show_critical_path,
           lightMode: body.light_mode,
           detailPages: body.detail_pages,
+          timescale: body.timescale ?? null,
         });
 
         const filename = sanitizeFilename(schedule.name) + ".pdf";

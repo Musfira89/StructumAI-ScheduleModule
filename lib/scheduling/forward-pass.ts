@@ -357,7 +357,12 @@ function resolveTaskCalendar(
     if (overrideSun && (!cal.workweek.sun || cal.workweek.sun.length === 0)) {
       newWorkweek.sun = monWindows;
     }
-    return { ...cal, workweek: newWorkweek, allow_weekend_work: true };
+    return {
+      ...cal,
+      workweek: newWorkweek,
+      allow_weekend_work:
+        Boolean(cal.allow_weekend_work) || Boolean(task.weekend_work_override),
+    };
   }
 
   return cal;

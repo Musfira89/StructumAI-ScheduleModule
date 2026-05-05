@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import api from "@/lib/api-client";
 import { useTaskStore } from "@/lib/stores/task-store";
 import { useUIStore } from "@/lib/stores/ui-store";
+import type { TimescaleLevel } from "@/types";
 import type { ColumnDef } from "./grid/columns";
 
 /* ─── Types ─────────────────────────────────────────────────────────────── */
@@ -60,11 +61,13 @@ interface ExportResult {
 
 interface PdfPreviewState {
   url: string;
+  viewerUrl: string;
   filename: string;
   rowCount: number;
   scopeLabel: string;
   generatedAt: string;
   modeLabel: string;
+  themeLabel: "Light" | "Dark";
 }
 
 interface Props {
@@ -79,6 +82,7 @@ interface Props {
   /** Whether the user has the Critical Path toggle on. The PDF only
    * paints critical bars red when this is true — matching the screen. */
   showCriticalPath?: boolean;
+  timescale: TimescaleLevel;
   hoursPerDay: number;
 }
 
@@ -125,6 +129,7 @@ export function ImportExportControls({
   selectedTaskUid,
   checkedTaskUids = [],
   showCriticalPath = false,
+  timescale,
   hoursPerDay,
 }: Props) {
   const qc = useQueryClient();
@@ -146,6 +151,8 @@ export function ImportExportControls({
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
   const [printingPreview, setPrintingPreview] = useState(false);
+  const [pdfThemeMode, setPdfThemeMode] = useState<"light" | "dark">("dark");
+  const [pdfIncludeDetailPages, setPdfIncludeDetailPages] = useState(false);
   const pdfPreviewUrlRef = useRef<string | null>(null);
 
   // We pull tasks from the store rather than threading them through
@@ -222,12 +229,25 @@ export function ImportExportControls({
     return "Current view";
   }
 
-  function getPdfMode(scope: "visible" | "selected" | "checked", taskCount: number) {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setPdfThemeMode(
+      localStorage.getItem("scheduler-theme") === "light" ? "light" : "dark"
+    );
+  }, []);
+
+  function getPdfMode(
+    scope: "visible" | "selected" | "checked",
+    taskCount: number
+  ) {
     const detailPages =
-      exportFormat === "pdf" && scope === "visible" && taskCount >= 20;
+      exportFormat === "pdf" &&
+      scope === "visible" &&
+      taskCount >= 20 &&
+      pdfIncludeDetailPages;
     return {
       detailPages,
-      modeLabel: detailPages ? "Overview + detailed pages" : "Overview only",
+      modeLabel: detailPages ? "Overview + daily pages" : "Overview only",
     };
   }
 
@@ -362,10 +382,9 @@ export function ImportExportControls({
             show_critical_path: showCriticalPath,
             // Mirror the active theme so the PDF matches what the user
             // sees on screen — white background when light mode is on.
-            light_mode:
-              typeof window !== "undefined" &&
-              localStorage.getItem("scheduler-theme") === "light",
+            light_mode: pdfThemeMode === "light",
             detail_pages: detailPages,
+            timescale,
           },
           { timeout: 180000, responseType: "blob" }
         );
@@ -380,13 +399,17 @@ export function ImportExportControls({
 
         const blob = new Blob([res.data], { type: "application/pdf" });
         const objectUrl = URL.createObjectURL(blob);
+        const viewerUrl =
+          `${objectUrl}#toolbar=0&navpanes=0&statusbar=0&scrollbar=1&view=FitH`;
         replacePdfPreview({
           url: objectUrl,
+          viewerUrl,
           filename,
           rowCount: taskUids.length || visibleTaskUids.length,
           scopeLabel,
           generatedAt: new Date().toISOString(),
           modeLabel,
+          themeLabel: pdfThemeMode === "light" ? "Light" : "Dark",
         });
         toast.dismiss("export-loading");
         toast.success("PDF report ready. Review it, then print or download.");
@@ -480,7 +503,7 @@ export function ImportExportControls({
       iframe.style.width = "0";
       iframe.style.height = "0";
       iframe.style.border = "0";
-      iframe.src = pdfPreview.url;
+      iframe.src = pdfPreview.viewerUrl;
       document.body.appendChild(iframe);
 
       await new Promise<void>((resolve) => {
@@ -623,12 +646,12 @@ export function ImportExportControls({
               >
                 <span className="scheduler-chip">{pdfPreview.modeLabel}</span>
                 <span>Generated {new Date(pdfPreview.generatedAt).toLocaleString()}</span>
-                <span>Theme {typeof window !== "undefined" && localStorage.getItem("scheduler-theme") === "light" ? "Light" : "Dark"}</span>
+                <span>Theme {pdfPreview.themeLabel}</span>
               </div>
               <div className="min-h-0 flex-1 bg-white">
                 <iframe
                   title="PDF report preview"
-                  src={pdfPreview.url}
+                  src={pdfPreview.viewerUrl}
                   className="h-full w-full"
                   style={{ border: 0 }}
                 />
@@ -683,7 +706,7 @@ export function ImportExportControls({
           onClick={() => setExportDialogOpen(false)}
         >
           <div
-            className="flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl"
+            className="flex w-full max-w-3xl max-h-[90vh] flex-col overflow-hidden rounded-2xl"
             style={{
               background: "var(--bg-panel)",
               border: "1px solid var(--border-default)",
@@ -724,7 +747,7 @@ export function ImportExportControls({
               </button>
             </div>
 
-            <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr]">
+            <div className="grid gap-0 lg:grid-cols-[1.1fr_0.9fr] overflow-y-auto">
               <div className="space-y-5 px-6 py-5" style={{ borderRight: "1px solid var(--border-subtle)" }}>
                 <section className="space-y-3">
                   <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
@@ -913,6 +936,118 @@ export function ImportExportControls({
                     ? "PDF export opens a preview first. From there, the user can print or download the final file."
                     : "Excel, CSV, and JSON exports download directly after the file is generated."}
                 </div>
+
+                {exportFormat === "pdf" && (
+                  <div
+                    className="space-y-4 rounded-xl p-4"
+                    style={{
+                      background: "var(--bg-sidebar)",
+                      border: "1px solid var(--border-default)",
+                    }}
+                  >
+                    <div>
+                      <div
+                        className="text-[11px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        PDF theme
+                      </div>
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {(["dark", "light"] as const).map((theme) => {
+                          const active = pdfThemeMode === theme;
+                          return (
+                            <button
+                              key={theme}
+                              type="button"
+                              onClick={() => setPdfThemeMode(theme)}
+                              className="rounded-xl px-4 py-3 text-left transition-all"
+                              style={{
+                                background: active
+                                  ? "rgba(45,189,182,0.12)"
+                                  : "var(--bg-panel)",
+                                border: `1px solid ${
+                                  active
+                                    ? "rgba(45,189,182,0.35)"
+                                    : "var(--border-default)"
+                                }`,
+                                boxShadow: active
+                                  ? "0 0 0 1px rgba(45,189,182,0.10)"
+                                  : "none",
+                              }}
+                            >
+                              <div
+                                className="text-sm font-semibold"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {theme === "dark" ? "Dark PDF" : "Light PDF"}
+                              </div>
+                              <div
+                                className="mt-1 text-xs leading-5"
+                                style={{ color: "var(--text-tertiary)" }}
+                              >
+                                {theme === "dark"
+                                  ? "Matches the dark reporting style."
+                                  : "White-page export for traditional printing."}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div
+                        className="text-[11px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        Layout
+                      </div>
+                      <label
+                        className="mt-3 flex items-start gap-3 rounded-xl px-4 py-3"
+                        style={{
+                          background: "var(--bg-panel)",
+                          border: "1px solid var(--border-default)",
+                          opacity:
+                            exportScope === "visible" && visibleTaskUids.length >= 20
+                              ? 1
+                              : 0.55,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={
+                            exportScope === "visible" &&
+                            visibleTaskUids.length >= 20 &&
+                            pdfIncludeDetailPages
+                          }
+                          disabled={
+                            exportScope !== "visible" || visibleTaskUids.length < 20
+                          }
+                          onChange={(e) =>
+                            setPdfIncludeDetailPages(e.target.checked)
+                          }
+                          className="mt-0.5"
+                        />
+                        <span className="min-w-0">
+                          <span
+                            className="block text-sm font-semibold"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            Add daily continuation pages
+                          </span>
+                          <span
+                            className="mt-1 block text-xs leading-5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {exportScope === "visible" && visibleTaskUids.length >= 20
+                              ? "Keeps the overview first, then adds zoomed day-by-day project sheets."
+                              : "Available for larger current-view exports only. Selected and checked task reports stay compact."}
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
 
                 {lastExportUrl && exportFormat !== "pdf" ? (
                   <a

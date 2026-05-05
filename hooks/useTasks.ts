@@ -121,6 +121,38 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
       >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`, patch);
       return response.data.data;
     },
+    onMutate: async ({
+      taskUid,
+      patch,
+    }: {
+      taskUid: string;
+      patch: TaskUpdate;
+    }) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks", projectId, scheduleId] });
+
+      const previousTasks =
+        queryClient.getQueryData<Task[]>(["tasks", projectId, scheduleId]) ?? [];
+      const previousTask =
+        useTaskStore.getState().taskMap.get(taskUid) ??
+        previousTasks.find((task) => task.task_uid === taskUid) ??
+        null;
+
+      const optimisticPatch = {
+        ...patch,
+        updated_at: new Date().toISOString(),
+      } as Partial<Task>;
+
+      if (previousTask) {
+        useTaskStore.getState().updateTask(taskUid, optimisticPatch);
+        queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+          current.map((task) =>
+            task.task_uid === taskUid ? { ...task, ...optimisticPatch } : task
+          )
+        );
+      }
+
+      return { previousTasks, previousTask, taskUid };
+    },
     onSuccess: (data) => {
       useTaskStore.getState().upsertTask(data.task);
       queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
@@ -129,7 +161,29 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
       applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
       setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
     },
-    onError: (error: any) => {
+    onError: (
+      error: any,
+      _variables,
+      context?: {
+        previousTasks: Task[];
+        previousTask: Task | null;
+        taskUid: string;
+      }
+    ) => {
+      if (context?.previousTasks?.length) {
+        queryClient.setQueryData<Task[]>(
+          ["tasks", projectId, scheduleId],
+          context.previousTasks
+        );
+        useTaskStore.getState().setTasks(context.previousTasks);
+      } else if (context?.previousTask) {
+        useTaskStore.getState().upsertTask(context.previousTask);
+        queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
+          current.map((task) =>
+            task.task_uid === context.taskUid ? context.previousTask! : task
+          )
+        );
+      }
       toast.error(error?.response?.data?.message ?? "Failed to update task");
     },
   });

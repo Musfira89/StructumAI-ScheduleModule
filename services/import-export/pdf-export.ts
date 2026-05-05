@@ -10,21 +10,27 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import PDFDocument from "pdfkit";
-import type { Calendar, Dependency, Schedule, Task } from "@/types";
+import type { Calendar, Dependency, Schedule, Task, TimescaleLevel } from "@/types";
 import { computeWbs } from "@/lib/grid-helpers";
+import { getNonWorkingReason } from "@/lib/gantt/timescale";
+import {
+  getWorkingWindows,
+  isWorkingDay,
+  type CalendarData,
+} from "@/lib/scheduling/calendar-resolver";
 
 // ── Layout constants (in PDF points; 72 pt = 1 inch) ──────────────────
 const PAGE = { width: 1190, height: 842 }; // A3 landscape — wide enough for ~3 months of week-zoom timeline
 const MARGIN = { top: 14, right: 14, bottom: 14, left: 14 };
 
-const HEADER_HEIGHT = 44;       // compact header
+const HEADER_HEIGHT = 52;       // tall enough for clean two-row header
 const HEADER_GAP = 6;           // tight gap between header strip and timescale
 const FOOTER_HEIGHT = 18;
-const TIMESCALE_MAJOR_HEIGHT = 22;  // ↑ from 16 — month labels were cramped
-const TIMESCALE_MINOR_HEIGHT = 20;  // ↑ from 16
+const TIMESCALE_MAJOR_HEIGHT = 24;
+const TIMESCALE_MINOR_HEIGHT = 22;
 const TIMESCALE_HEIGHT = TIMESCALE_MAJOR_HEIGHT + TIMESCALE_MINOR_HEIGHT;
-const ROW_HEIGHT = 24;          // ↑ from 18 — comfortable row stride
-const BAR_HEIGHT = 12;          // ↑ from 10 — proportional to new row height
+const ROW_HEIGHT = 30;          // comfortable row stride — bars are clearly visible
+const BAR_HEIGHT = 18;          // proportional to row height
 const BAR_PAD = (ROW_HEIGHT - BAR_HEIGHT) / 2;
 
 // Task table columns (left side).
@@ -52,6 +58,7 @@ const DARK_COLOR = {
   border:      "#2F2F36",
   borderStrong:"#3F3F46",
   bar:         "#2DBDB6",
+  inspection:  "#F59E0B",
   barProgress: "#0D4D4D",
   barLabel:    "#FFFFFF",
   summary:     "#0D4D4D",
@@ -81,6 +88,7 @@ const LIGHT_COLOR = {
   border:      "#E2E8F0",
   borderStrong:"#CBD5E0",
   bar:         "#2DBDB6",
+  inspection:  "#D97706",
   barProgress: "#1A8A85",
   barLabel:    "#0A1A1A",
   summary:     "#1A8A85",
@@ -104,6 +112,7 @@ const MONTHS_SHORT = [
   "Jan","Feb","Mar","Apr","May","Jun",
   "Jul","Aug","Sep","Oct","Nov","Dec",
 ];
+const DAY_SHORT = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 function fmtShortDate(iso: string | null): string {
   if (!iso) return "—";
@@ -189,6 +198,228 @@ function buildFlatRows(tasks: Task[]): Task[] {
   return sorted;
 }
 
+function toCalendarData(calendar: Calendar | null | undefined): CalendarData | null {
+  if (!calendar) return null;
+  return {
+    workweek: calendar.workweek,
+    holidays: calendar.holidays,
+    exceptions: calendar.exceptions,
+    hours_per_day: calendar.hours_per_day,
+    timezone: calendar.timezone,
+    allow_weekend_work: calendar.allow_weekend_work,
+  };
+}
+
+function resolveTaskCalendarForPdf(
+  task: Task,
+  defaultCalendar: Calendar | null,
+  calendarsById: Map<string, Calendar>
+): CalendarData | null {
+  const baseCalendar = task.calendar_id
+    ? calendarsById.get(task.calendar_id) ?? defaultCalendar
+    : defaultCalendar;
+  const base = toCalendarData(baseCalendar);
+  if (!base) return null;
+
+  const overrideSat =
+    Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+  const overrideSun =
+    Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+
+  if (!overrideSat && !overrideSun) return base;
+
+  const monWindows = base.workweek.mon ?? [];
+  return {
+    ...base,
+    allow_weekend_work:
+      Boolean(base.allow_weekend_work) || Boolean(task.weekend_work_override),
+    workweek: {
+      ...base.workweek,
+      sat:
+        overrideSat && (base.workweek.sat?.length ?? 0) === 0
+          ? monWindows
+          : base.workweek.sat,
+      sun:
+        overrideSun && (base.workweek.sun?.length ?? 0) === 0
+          ? monWindows
+          : base.workweek.sun,
+    },
+  };
+}
+
+function isTaskWorkingDayPdf(
+  date: Date,
+  task: Task,
+  defaultCalendar: Calendar | null,
+  calendarsById: Map<string, Calendar>
+): boolean {
+  const resolved = resolveTaskCalendarForPdf(task, defaultCalendar, calendarsById);
+  if (resolved) return isWorkingDay(date, resolved);
+
+  const dow = date.getDay();
+  if (dow === 6) {
+    return Boolean(task.sat_work_override) || Boolean(task.weekend_work_override);
+  }
+  if (dow === 0) {
+    return Boolean(task.sun_work_override) || Boolean(task.weekend_work_override);
+  }
+  return true;
+}
+
+function buildPdfBarSegments(
+  task: Task,
+  startDate: Date,
+  finishDate: Date,
+  range: DateRange,
+  defaultCalendar: Calendar | null,
+  calendarsById: Map<string, Calendar>
+): Array<{ relX: number; w: number; isWorking: boolean }> {
+  const MS_PER_DAY = 86_400_000;
+  const startMs = startDate.getTime();
+  const finishMs = finishDate.getTime();
+  if (finishMs <= startMs) {
+    return [{ relX: 0, w: 1, isWorking: true }];
+  }
+
+  const resolvedCalendar = resolveTaskCalendarForPdf(
+    task,
+    defaultCalendar,
+    calendarsById
+  );
+  if (!resolvedCalendar) {
+    return [
+      {
+        relX: 0,
+        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * range.pxPerDay, 1),
+        isWorking: true,
+      },
+    ];
+  }
+
+  const workingIntervals: Array<{ start: number; end: number }> = [];
+  const cursor = new Date(startDate);
+  cursor.setHours(0, 0, 0, 0);
+  const endDay = new Date(finishDate);
+  endDay.setHours(0, 0, 0, 0);
+
+  while (cursor <= endDay) {
+    const windows = getWorkingWindows(cursor, resolvedCalendar);
+    for (const [winStart, winEnd] of windows) {
+      const [startHour, startMinute] = winStart.split(":").map(Number);
+      const [endHour, endMinute] = winEnd.split(":").map(Number);
+      const windowStart = new Date(cursor);
+      windowStart.setHours(startHour, startMinute, 0, 0);
+      const windowEnd = new Date(cursor);
+      windowEnd.setHours(endHour, endMinute, 0, 0);
+
+      const effectiveStart = Math.max(startMs, windowStart.getTime());
+      const effectiveEnd = Math.min(finishMs, windowEnd.getTime());
+      if (effectiveEnd > effectiveStart) {
+        workingIntervals.push({ start: effectiveStart, end: effectiveEnd });
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  if (workingIntervals.length === 0) {
+    return [
+      {
+        relX: 0,
+        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * range.pxPerDay, 1),
+        isWorking: false,
+      },
+    ];
+  }
+
+  workingIntervals.sort((a, b) => a.start - b.start);
+
+  const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
+  let segmentCursor = startMs;
+
+  for (const interval of workingIntervals) {
+    if (interval.start > segmentCursor) {
+      segments.push({
+        relX: ((segmentCursor - startMs) / MS_PER_DAY) * range.pxPerDay,
+        w: Math.max(
+          ((interval.start - segmentCursor) / MS_PER_DAY) * range.pxPerDay,
+          0.75
+        ),
+        isWorking: false,
+      });
+    }
+
+    segments.push({
+      relX: ((interval.start - startMs) / MS_PER_DAY) * range.pxPerDay,
+      w: Math.max(
+        ((interval.end - interval.start) / MS_PER_DAY) * range.pxPerDay,
+        1
+      ),
+      isWorking: true,
+    });
+    segmentCursor = Math.max(segmentCursor, interval.end);
+  }
+
+  if (segmentCursor < finishMs) {
+    segments.push({
+      relX: ((segmentCursor - startMs) / MS_PER_DAY) * range.pxPerDay,
+      w: Math.max(
+        ((finishMs - segmentCursor) / MS_PER_DAY) * range.pxPerDay,
+        0.75
+      ),
+      isWorking: false,
+    });
+  }
+
+  return segments;
+}
+
+function fitSingleLine(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  maxWidth: number
+): string {
+  if (maxWidth <= 4) return "";
+  if (doc.widthOfString(text) <= maxWidth) return text;
+
+  const ellipsis = "…";
+  const ellipsisWidth = doc.widthOfString(ellipsis);
+  if (ellipsisWidth >= maxWidth) return ellipsis;
+
+  let low = 0;
+  let high = text.length;
+  let best = "";
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = `${text.slice(0, mid).trimEnd()}${ellipsis}`;
+    if (doc.widthOfString(candidate) <= maxWidth) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best || ellipsis;
+}
+
+function getTimelineTitle(
+  range: DateRange,
+  requestedTimescale?: TimescaleLevel | null,
+  isDetailPage = false
+): "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY" {
+  if (isDetailPage) return "DAILY";
+
+  if (requestedTimescale === "day") return "DAILY";
+  if (requestedTimescale === "week") return "WEEKLY";
+  if (requestedTimescale === "month") return "MONTHLY";
+  if (requestedTimescale === "quarter") return "QUATERLY";
+
+  if (range.pxPerDay <= 1.35 || range.totalDays >= 900) return "YEARLY";
+  if (range.pxPerDay <= 3 || range.totalDays >= 300) return "QUATERLY";
+  if (range.pxPerDay <= 9 || range.totalDays >= 90) return "MONTHLY";
+  if (range.pxPerDay <= 21 || range.totalDays >= 30) return "WEEKLY";
+  return "DAILY";
+}
+
 // ── PDF generation ────────────────────────────────────────────────────
 
 export interface SchedulePdfInput {
@@ -196,6 +427,7 @@ export interface SchedulePdfInput {
   tasks: Task[];
   dependencies: Dependency[];
   calendar?: Calendar | null;
+  calendars?: Calendar[] | null;
   hoursPerDay: number;
   selectedTaskUids?: string[] | null;
   /** When false, every bar renders teal regardless of `is_critical`.
@@ -207,6 +439,8 @@ export interface SchedulePdfInput {
   lightMode?: boolean;
   /** Whether to append detailed continuation pages after the overview. */
   detailPages?: boolean;
+  /** Active on-screen timeline mode so the report title matches the view. */
+  timescale?: TimescaleLevel | null;
 }
 
 /**
@@ -225,6 +459,13 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
   const rows = filterSet ? allRows.filter((t) => filterSet.has(t.task_uid)) : allRows;
   const isSubsetExport =
     Boolean(filterSet && filterSet.size > 0 && filterSet.size < allRows.length);
+  const calendarList = input.calendars ?? (input.calendar ? [input.calendar] : []);
+  const calendarsById = new Map(calendarList.map((calendar) => [calendar.id, calendar]));
+  const defaultCalendar =
+    input.calendar ??
+    (input.schedule.default_calendar_id
+      ? calendarsById.get(input.schedule.default_calendar_id) ?? null
+      : null);
 
   const doc = new PDFDocument({
     size: [PAGE.width, PAGE.height],
@@ -298,6 +539,8 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     displayPage: number,     // 1-based display number
     pageRows: Task[],
     range: DateRange,
+    timelineTitle: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY",
+    timescaleMode: TimescaleLevel | null,
     pageTitle?: string       // optional subtitle for slice pages
   ) {
     if (pageIdx > 0) doc.addPage({ size: [PAGE.width, PAGE.height], margin: 0 });
@@ -305,22 +548,38 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
 
     const contentBottomY = rowsTop + pageRows.length * ROW_HEIGHT;
 
-    drawHeader(doc, input.schedule, displayPage, totalPages, contentLeft, contentTop, contentRight, pageTitle);
+    drawHeader(
+      doc,
+      input.schedule,
+      displayPage,
+      totalPages,
+      contentLeft,
+      contentTop,
+      contentRight,
+      timelineTitle,
+      pageTitle
+    );
     drawTimescaleAndShading(
       doc, ganttLeft, timescaleTop, ganttRight, contentBottomY, timescaleBottom,
-      range, input.calendar ?? null
+      range, defaultCalendar, timescaleMode
     );
     drawTableHeader(doc, tableLeft, timescaleTop, timescaleBottom);
     drawTodayLine(doc, ganttLeft, timescaleBottom, contentBottomY, range);
-    drawRows(
-      doc, pageRows, input.tasks, input.dependencies,
-      tableLeft, ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
-      range, input.hoursPerDay, input.showCriticalPath ?? false
-    );
+    // Draw dependency arrows BEFORE bars so bars render on top — this prevents
+    // arrow routing lines from appearing as "stripes" through task bars.
     drawDependencyArrows(
       doc, pageRows, input.dependencies,
       ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
       range, input.showCriticalPath ?? false
+    );
+    drawRows(
+      doc, pageRows, input.tasks, input.dependencies,
+      tableLeft, ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
+      range,
+      input.hoursPerDay,
+      defaultCalendar,
+      calendarsById,
+      input.showCriticalPath ?? false
     );
     drawFooter(doc, contentLeft, contentRight, contentBottom - FOOTER_HEIGHT, displayPage, totalPages);
   }
@@ -333,7 +592,15 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     const subtitle = overviewPageCount > 1
       ? `Overview — part ${p + 1} of ${overviewPageCount}`
       : "Full Schedule Overview";
-    renderPage(pageCursor, pageCursor + 1, pageRows.map((t) => t), fullRange, subtitle);
+    renderPage(
+      pageCursor,
+      pageCursor + 1,
+      pageRows.map((t) => t),
+      fullRange,
+      getTimelineTitle(fullRange, input.timescale),
+      input.timescale ?? null,
+      subtitle
+    );
     pageCursor++;
   }
 
@@ -367,7 +634,15 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
         slicePageCount > 1
           ? `${sliceLabel} — rows ${sp + 1} of ${slicePageCount}`
           : sliceLabel;
-      renderPage(pageCursor, pageCursor + 1, pageRows, sliceRange, subtitle);
+      renderPage(
+        pageCursor,
+        pageCursor + 1,
+        pageRows,
+        sliceRange,
+        getTimelineTitle(sliceRange, input.timescale, true),
+        input.timescale ?? "day",
+        subtitle
+      );
       pageCursor++;
     }
   }
@@ -392,41 +667,73 @@ function drawHeader(
   left: number,
   top: number,
   right: number,
+  timelineTitle: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY",
   subtitle?: string
 ) {
   const height = HEADER_HEIGHT;
+
   // Header background
   doc.rect(left, top, right - left, height).fill(COLOR.headerBg);
 
-  // Structum wordmark (small, muted — top-right)
+  // Left teal accent stripe (3px) — matches brand identity
+  doc.rect(left, top, 3, height).fill(COLOR.bar);
+
+  const innerLeft = left + 12; // after accent stripe
+
+  // ── Top row: schedule name (left) + chip + wordmark (right) ──────────
+  const topRowY = top + 10;
+
+  // STRUCTUM wordmark — far right, small
   doc
     .font("Helvetica-Bold")
-    .fontSize(7)
+    .fontSize(7.5)
     .fillColor(COLOR.bar)
-    .text("STRUCTUM", right - 70, top + 7, { width: 62, align: "right", lineBreak: false });
+    .text("STRUCTUM", right - 76, topRowY, { width: 68, align: "right", lineBreak: false });
 
-  // Schedule name
+  // Timeline mode chip
+  const chipText = timelineTitle;
+  doc.font("Helvetica-Bold").fontSize(8);
+  const chipWidth = Math.max(58, doc.widthOfString(chipText) + 20);
+  const chipX = right - 90 - chipWidth;
+  const chipY = topRowY - 2;
   doc
-    .fillColor(COLOR.headerText)
+    .roundedRect(chipX, chipY, chipWidth, 17, 8.5)
+    .fillOpacity(0.18)
+    .fill(COLOR.bar)
+    .fillOpacity(1);
+  doc
     .font("Helvetica-Bold")
-    .fontSize(13)
-    .text(schedule.name, left + 10, top + 7, { width: right - left - 160, lineBreak: false });
+    .fontSize(8)
+    .fillColor(COLOR.bar)
+    .text(chipText, chipX, chipY + 4.5, { width: chipWidth, align: "center", lineBreak: false });
 
-  // Subtitle row — shows page label OR slice date range
+  // Schedule name — left, bold
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(15)
+    .fillColor(COLOR.headerText)
+    .text(schedule.name, innerLeft, topRowY - 1, {
+      width: chipX - innerLeft - 12,
+      lineBreak: false,
+    });
+
+  // ── Bottom row: subtitle info ─────────────────────────────────────────
+  const bottomRowY = top + 33;
+
   const subtitleText = subtitle
     ? `${subtitle}   ·   Page ${page} of ${totalPages}   ·   Generated ${fmtShortDate(new Date().toISOString())}`
     : `Project start: ${fmtShortDate(schedule.project_start_date)}   ·   Generated ${fmtShortDate(new Date().toISOString())}   ·   Page ${page} of ${totalPages}`;
 
   doc
     .font("Helvetica")
-    .fontSize(7.5)
+    .fontSize(8.5)
     .fillColor(COLOR.textMuted)
-    .text(subtitleText, left + 10, top + 24, { width: right - left - 20, lineBreak: false });
+    .text(subtitleText, innerLeft, bottomRowY, { width: right - innerLeft - 20, lineBreak: false });
 
-  // Bottom separator
+  // Bottom separator line
   doc
     .strokeColor(COLOR.borderStrong)
-    .lineWidth(0.5)
+    .lineWidth(0.75)
     .moveTo(left, top + height)
     .lineTo(right, top + height)
     .stroke();
@@ -467,9 +774,9 @@ function drawTableHeader(
   const height = timescaleBottom - timescaleTop;
   doc.rect(left, timescaleTop, TABLE_WIDTH, height).fill(COLOR.timescaleBg);
   // Center the column labels vertically within the timescale strip.
-  const labelY = timescaleTop + Math.max(0, (height - 9) / 2);
+  const labelY = timescaleTop + Math.max(0, (height - 10) / 2);
   let x = left;
-  doc.font("Helvetica-Bold").fontSize(8.5).fillColor(COLOR.textMuted);
+  doc.font("Helvetica-Bold").fontSize(9.5).fillColor(COLOR.textMuted);
   for (const col of TABLE_COLS) {
     doc.text(col.label.toUpperCase(), x + 6, labelY, {
       width: col.width - 12,
@@ -502,54 +809,105 @@ function drawTimescaleAndShading(
   bodyBottom: number,
   timescaleBottom: number,
   range: DateRange,
-  calendar: Calendar | null
+  calendar: Calendar | null,
+  timescaleMode: TimescaleLevel | null
 ) {
-  // Helper: redirect old `headerBottom` usages to the param above.
-  // (Internal renaming — the maths below all use timescaleTop.)
   const headerBottom = timescaleTop;
-  // Column shading for non-working days (full-height behind rows).
-  const cur = new Date(range.refStart);
-  for (let i = 0; i < range.totalDays; i++) {
-    const x = left + i * range.pxPerDay;
-    const w = range.pxPerDay;
-    const holiday = isHolidayLike(cur, calendar);
-    if (holiday) {
-      doc.rect(x, timescaleBottom, w, bodyBottom - timescaleBottom).fill(COLOR.holiday);
-    } else if (isWeekend(cur)) {
-      doc.rect(x, timescaleBottom, w, bodyBottom - timescaleBottom).fill(COLOR.weekend);
+  const minorTop = headerBottom + TIMESCALE_MAJOR_HEIGHT;
+  const calendarForHeader = calendar
+    ? {
+        workweek: calendar.workweek,
+        holidays: calendar.holidays,
+        exceptions: calendar.exceptions,
+        allow_weekend_work: calendar.allow_weekend_work,
+      }
+    : null;
+  const effectiveTimescale = timescaleMode ?? "week";
+  const showDayLabels =
+    effectiveTimescale === "day" && range.pxPerDay >= 14;
+  const showWeekLabels =
+    effectiveTimescale === "week" ||
+    (!showDayLabels && effectiveTimescale !== "month" && effectiveTimescale !== "quarter");
+  const showMonthMinorLabels =
+    effectiveTimescale === "month" || effectiveTimescale === "quarter";
+
+  doc.rect(left, headerBottom, right - left, TIMESCALE_MAJOR_HEIGHT).fill(COLOR.timescaleBg);
+  doc.rect(left, minorTop, right - left, TIMESCALE_MINOR_HEIGHT).fill(COLOR.timescaleAlt);
+
+  // Day cells: shade non-working time through the minor header row and the
+  // gantt body so the PDF matches the live schedule's weekend pattern.
+  const dayCursor = new Date(range.refStart);
+  dayCursor.setHours(0, 0, 0, 0);
+  for (let di = 0; di < range.totalDays; di++) {
+    const dx = left + di * range.pxPerDay;
+    if (dx >= right) break;
+    const nextX = Math.min(right, dx + range.pxPerDay);
+    const cellWidth = Math.max(nextX - dx, 0.5);
+    const reason = getNonWorkingReason(dayCursor, calendarForHeader);
+    const isNonWorking = reason !== null;
+    const shade =
+      reason === "holiday" || reason === "exception"
+        ? COLOR.holiday
+        : COLOR.weekend;
+
+    if (isNonWorking) {
+      doc.rect(dx, minorTop, cellWidth, TIMESCALE_MINOR_HEIGHT).fill(shade);
+      doc.rect(dx, timescaleBottom, cellWidth, bodyBottom - timescaleBottom).fill(shade);
     }
-    cur.setDate(cur.getDate() + 1);
+
+    // Daily grid line through minor row and gantt body.
+    doc
+      .strokeColor(di === 0 ? COLOR.borderStrong : COLOR.border)
+      .lineWidth(di === 0 ? 0.45 : 0.2)
+      .moveTo(dx, minorTop)
+      .lineTo(dx, bodyBottom)
+      .stroke();
+
+    if (showDayLabels && cellWidth >= 12) {
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(7)
+        .fillColor(COLOR.textMuted)
+        .text(DAY_SHORT[dayCursor.getDay()], dx, minorTop + 2, {
+          width: cellWidth,
+          align: "center",
+          lineBreak: false,
+        });
+      if (cellWidth >= 16) {
+        doc
+          .font("Helvetica")
+          .fontSize(8)
+          .fillColor(isNonWorking ? COLOR.textMuted : COLOR.text)
+          .text(String(dayCursor.getDate()), dx, minorTop + 10, {
+            width: cellWidth,
+            align: "center",
+            lineBreak: false,
+          });
+      }
+    }
+
+    dayCursor.setDate(dayCursor.getDate() + 1);
   }
 
-  // Major (month) row background
-  doc
-    .rect(left, headerBottom, right - left, TIMESCALE_MAJOR_HEIGHT)
-    .fill(COLOR.timescaleBg);
-  // Minor (day/week) row background
-  doc
-    .rect(
-      left,
-      headerBottom + TIMESCALE_MAJOR_HEIGHT,
-      right - left,
-      TIMESCALE_MINOR_HEIGHT
-    )
-    .fill(COLOR.timescaleAlt);
-
-  const showDayLabels = range.pxPerDay >= 22;
-  const showWeekLabels = !showDayLabels && range.pxPerDay * 7 >= 42;
-
-  // ── Major ticks (months) ──
-  const monthCursor = new Date(range.refStart.getFullYear(), range.refStart.getMonth(), 1);
-  // Vertically centre the month label inside the major strip.
+  // Major ticks (months).
+  const monthCursor = new Date(
+    range.refStart.getFullYear(),
+    range.refStart.getMonth(),
+    1
+  );
   const majorLabelY = headerBottom + Math.max(0, (TIMESCALE_MAJOR_HEIGHT - 10) / 2);
-  doc.font("Helvetica-Bold").fontSize(9).fillColor(COLOR.textBright);
+  doc.font("Helvetica-Bold").fontSize(10).fillColor(COLOR.textBright);
   while (monthCursor < range.refEnd) {
-    const next = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 1);
+    const next = new Date(
+      monthCursor.getFullYear(),
+      monthCursor.getMonth() + 1,
+      1
+    );
     const x = left + dayOffset(monthCursor, range.refStart) * range.pxPerDay;
     const nextX = left + dayOffset(next, range.refStart) * range.pxPerDay;
     const cx = Math.max(x, left);
     const cw = Math.min(nextX, right) - cx;
-    if (cw > 12) {
+    if (cw > 16) {
       doc.text(
         `${MONTHS_SHORT[monthCursor.getMonth()]} ${monthCursor.getFullYear()}`,
         cx + 6,
@@ -560,7 +918,7 @@ function drawTimescaleAndShading(
     if (x > left) {
       doc
         .strokeColor(COLOR.borderStrong)
-        .lineWidth(0.5)
+        .lineWidth(0.45)
         .moveTo(x, headerBottom)
         .lineTo(x, bodyBottom)
         .stroke();
@@ -568,75 +926,74 @@ function drawTimescaleAndShading(
     monthCursor.setTime(next.getTime());
   }
 
-  // ── Minor ticks (week starts — Mondays) ──
-  const minorLabelY = headerBottom + TIMESCALE_MAJOR_HEIGHT
-    + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
-  const weekCursor = new Date(range.refStart);
-  weekCursor.setHours(0, 0, 0, 0);
-  const dow = weekCursor.getDay();
-  const daysToMonday = dow === 0 ? -6 : 1 - dow;
-  weekCursor.setDate(weekCursor.getDate() + daysToMonday);
-  while (weekCursor < range.refEnd) {
-    const x = left + dayOffset(weekCursor, range.refStart) * range.pxPerDay;
-    if (x >= left && showWeekLabels) {
-      const label = `${MONTHS_SHORT[weekCursor.getMonth()]} ${weekCursor.getDate()}`;
-      doc
-        .font("Helvetica")
-        .fontSize(7.5)
-        .fillColor(COLOR.textMuted)
-        .text(label, x + 4, minorLabelY, {
-          width: Math.max(20, range.pxPerDay * 7 - 8),
-          align: "left",
-          lineBreak: false,
-        });
-    }
-    if (x > left) {
-      doc
-        .strokeColor(showDayLabels ? COLOR.borderStrong : COLOR.border)
-        .lineWidth(showDayLabels ? 0.4 : 0.25)
-        .moveTo(x, headerBottom + TIMESCALE_MAJOR_HEIGHT)
-        .lineTo(x, bodyBottom)
-        .stroke();
-    }
-    weekCursor.setDate(weekCursor.getDate() + 7);
-  }
-
-  // ── Individual day lines (only when pxPerDay is large enough to be readable) ──
-  // At ≥20px/day, draw a light vertical line for every day. This gives the
-  // day-by-day slice pages the same grid appearance as the web Gantt.
-  if (showDayLabels) {
-    const dayCursor = new Date(range.refStart);
-    dayCursor.setHours(0, 0, 0, 0);
-    for (let di = 0; di < range.totalDays; di++) {
-      const dx = left + di * range.pxPerDay;
-      if (dx <= left) { dayCursor.setDate(dayCursor.getDate() + 1); continue; }
-      if (dx >= right) break;
-      const dow = dayCursor.getDay();
-      // Draw the date number in the minor timescale row
-      const dayLabel = String(dayCursor.getDate());
-      if (range.pxPerDay >= 28 || di % 2 === 0) {
+  // Weekly labels for compressed views.
+  if (showWeekLabels) {
+    const weekCursor = new Date(range.refStart);
+    weekCursor.setHours(0, 0, 0, 0);
+    const dow = weekCursor.getDay();
+    const daysToMonday = dow === 0 ? -6 : 1 - dow;
+    weekCursor.setDate(weekCursor.getDate() + daysToMonday);
+    const minorLabelY =
+      minorTop + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
+    while (weekCursor < range.refEnd) {
+      const x = left + dayOffset(weekCursor, range.refStart) * range.pxPerDay;
+      if (x >= left && x < right) {
         doc
           .font("Helvetica")
-          .fontSize(7)
-          .fillColor(dow === 0 || dow === 6 ? COLOR.textMuted : COLOR.text)
-          .text(dayLabel, dx, headerBottom + TIMESCALE_MAJOR_HEIGHT + 5, {
-            width: range.pxPerDay,
-            align: "center",
-            lineBreak: false,
-          });
+          .fontSize(8.5)
+          .fillColor(COLOR.textMuted)
+          .text(
+            `${MONTHS_SHORT[weekCursor.getMonth()]} ${weekCursor.getDate()}`,
+            x + 4,
+            minorLabelY,
+            {
+              width: Math.max(24, range.pxPerDay * 7 - 8),
+              align: "left",
+              lineBreak: false,
+            }
+          );
       }
-      // Thin vertical day divider
-      doc
-        .strokeColor(COLOR.border)
-        .lineWidth(0.2)
-        .moveTo(dx, headerBottom + TIMESCALE_MAJOR_HEIGHT)
-        .lineTo(dx, bodyBottom)
-        .stroke();
-      dayCursor.setDate(dayCursor.getDate() + 1);
+      weekCursor.setDate(weekCursor.getDate() + 7);
     }
   }
 
-  // Bottom border below timescale
+  if (showMonthMinorLabels) {
+    const monthCursorMinor = new Date(
+      range.refStart.getFullYear(),
+      range.refStart.getMonth(),
+      1
+    );
+    const minorLabelY =
+      minorTop + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
+    while (monthCursorMinor < range.refEnd) {
+      const next = new Date(
+        monthCursorMinor.getFullYear(),
+        monthCursorMinor.getMonth() + 1,
+        1
+      );
+      const x = left + dayOffset(monthCursorMinor, range.refStart) * range.pxPerDay;
+      const nextX = left + dayOffset(next, range.refStart) * range.pxPerDay;
+      const width = Math.min(nextX, right) - Math.max(x, left);
+      if (width > 16) {
+        doc
+          .font("Helvetica")
+          .fontSize(8.5)
+          .fillColor(COLOR.textMuted)
+          .text(
+            MONTHS_SHORT[monthCursorMinor.getMonth()],
+            Math.max(x, left) + 4,
+            minorLabelY,
+            {
+              width: width - 8,
+              align: "left",
+              lineBreak: false,
+            }
+          );
+      }
+      monthCursorMinor.setTime(next.getTime());
+    }
+  }
+
   doc
     .strokeColor(COLOR.borderStrong)
     .lineWidth(0.5)
@@ -644,9 +1001,6 @@ function drawTimescaleAndShading(
     .lineTo(right, timescaleBottom)
     .stroke();
 
-  // Left edge of Gantt / right edge of table — strong vertical divider
-  // that runs the full height of the content area so rows and the
-  // timescale are cleanly separated by a single visible line.
   doc
     .strokeColor(COLOR.borderStrong)
     .lineWidth(1)
@@ -685,6 +1039,8 @@ function drawRows(
   rowH: number,
   range: DateRange,
   hoursPerDay: number,
+  defaultCalendar: Calendar | null,
+  calendarsById: Map<string, Calendar>,
   showCriticalPath: boolean
 ) {
   doc.save();
@@ -695,6 +1051,7 @@ function drawRows(
     const isAlt = i % 2 === 1;
     const isSummary = task.is_summary;
     const isMilestone = task.is_milestone;
+    const isInspection = task.is_permit_inspection;
     // Only treat the task as visually-critical when the on-screen
     // Critical Path overlay is enabled. Otherwise paint everything
     // teal — same rule the live Gantt follows.
@@ -726,7 +1083,7 @@ function drawRows(
       name: task.name,
     };
     const textColor = isSummary ? COLOR.textBright : COLOR.text;
-    doc.font(isSummary ? "Helvetica-Bold" : "Helvetica").fontSize(8.5).fillColor(textColor);
+    doc.font(isSummary ? "Helvetica-Bold" : "Helvetica").fontSize(9.5).fillColor(textColor);
     for (const col of TABLE_COLS) {
       const value = cells[col.key] ?? "";
       const padLeft = col.key === "name" ? 4 + indentPx : 4;
@@ -795,25 +1152,26 @@ function drawRows(
         .fillColor(isCritical ? COLOR.critical : COLOR.milestone)
         .fill();
     } else if (isSummary) {
-      // Thin summary bracket bar so container tasks don't overpower leaf bars.
+      // Thin summary line (3px) with bracket ticks — matches the web Gantt's
+      // thin summary bar style so container tasks read as structure, not bars.
       const sumColor = isCritical ? COLOR.critical : COLOR.summary;
-      const summaryHeight = 6;
-      const summaryY = by + 3;
+      const summaryHeight = 3;
+      const summaryY = by + (BAR_HEIGHT - summaryHeight) / 2;
       doc
         .roundedRect(cx0, summaryY, cw, summaryHeight, 1)
         .fillColor(sumColor)
         .fill();
-      // Down-tick brackets
+      // Down-tick brackets at each end
       doc.fillColor(sumColor);
       doc
-        .moveTo(cx0, summaryY + summaryHeight - 1)
-        .lineTo(cx0 + 2, summaryY + summaryHeight - 1)
+        .moveTo(cx0, summaryY)
+        .lineTo(cx0 + 2, summaryY)
         .lineTo(cx0, summaryY + summaryHeight + 3)
         .closePath()
         .fill();
       doc
-        .moveTo(cx1, summaryY + summaryHeight - 1)
-        .lineTo(cx1 - 2, summaryY + summaryHeight - 1)
+        .moveTo(cx1, summaryY)
+        .lineTo(cx1 - 2, summaryY)
         .lineTo(cx1, summaryY + summaryHeight + 3)
         .closePath()
         .fill();
@@ -822,11 +1180,12 @@ function drawRows(
       const sumLabelX = cx1 + 5;
       const sumLabelW = ganttRight - sumLabelX - 4;
       if (sumLabelW > 30) {
+        const summaryLabel = fitSingleLine(doc, task.name, Math.min(sumLabelW, 200));
         doc
           .font("Helvetica-Bold")
-          .fontSize(7)
+          .fontSize(8.5)
           .fillColor(COLOR.textBright)
-          .text(task.name, sumLabelX, sumTextY, {
+          .text(summaryLabel, sumLabelX, sumTextY, {
             width: Math.min(sumLabelW, 200),
             align: "left",
             ellipsis: true,
@@ -834,50 +1193,85 @@ function drawRows(
           });
       }
     } else {
-      // Normal task bar
-      const barColor = isCritical ? COLOR.critical : COLOR.bar;
+      const barColor = isCritical
+        ? COLOR.critical
+        : isInspection
+        ? COLOR.inspection
+        : COLOR.bar;
+
+      // Solid continuous bar — matches web Gantt style (no working/non-working
+      // segmentation). The task's start_at/finish_at already accounts for
+      // non-working days; splitting the bar adds visual noise.
+      const fillPct = Math.max(0, Math.min(100, Number(task.percent_complete) || 0));
       doc
         .roundedRect(cx0, by, cw, BAR_HEIGHT, 2)
         .fillColor(barColor)
         .fill();
-      // Progress fill
-      const pct = Math.max(0, Math.min(100, Number(task.percent_complete) || 0));
-      if (pct > 0) {
-        const pw = Math.min(cw, (cw * pct) / 100);
+      if (fillPct > 0) {
+        const progressWidth = (cw * fillPct) / 100;
         doc
-          .roundedRect(cx0, by, pw, BAR_HEIGHT, 2)
+          .roundedRect(cx0, by, progressWidth, BAR_HEIGHT, 2)
           .fillColor(COLOR.barProgress)
           .fill();
       }
-      // Bar label. Web uses white text on teal/red bars — copy that
-      // exactly so a screenshot of the screen and a page of the PDF
-      // are visually interchangeable.
-      const barTextY = by + (BAR_HEIGHT - 8) / 2;
-      if (cw > 80) {
-        // Bar wide enough → text inside
+
+      // Bar label — inside if bar is wide enough, otherwise a pill outside.
+      const labelAnchorLeft = cx0;
+      const barTextY = by + (BAR_HEIGHT - 9) / 2;
+      const labelInsideWidth = Math.max(cw - 12, 0);
+      const fullInsideLabelWidth =
+        doc.font("Helvetica-Bold").fontSize(8.5).widthOfString(task.name) + 12;
+      const canFitFullInside =
+        labelInsideWidth > 0 && fullInsideLabelWidth <= labelInsideWidth;
+      if (canFitFullInside) {
         doc
           .font("Helvetica-Bold")
-          .fontSize(7.5)
+          .fontSize(8.5)
           .fillColor("#FFFFFF")
-          .text(task.name, cx0 + 5, barTextY, {
-            width: cw - 10,
+          .text(task.name, labelAnchorLeft + 6, barTextY, {
+            width: labelInsideWidth,
             align: "left",
-            ellipsis: true,
             lineBreak: false,
           });
       } else {
-        // Bar too narrow → show name to the right, but only if there is
-        // enough space AND the label won't overlap adjacent bars.
-        const rightSpace = ganttRight - cx1 - 6;
-        if (rightSpace > 40) {
+          const preferredLabelWidth = Math.min(
+            Math.max(
+              doc.font("Helvetica-Bold").fontSize(8.3).widthOfString(task.name) + 18,
+              60
+            ),
+            320
+          );
+        const labelBoxX = labelAnchorLeft;
+        const labelBoxWidth = Math.max(
+          Math.min(Math.max(preferredLabelWidth, cw), ganttRight - labelBoxX - 2),
+          44
+        );
+        if (labelBoxWidth > 44) {
+          const attachedLabel = fitSingleLine(
+            doc.font("Helvetica-Bold").fontSize(8.3),
+            task.name,
+            labelBoxWidth - 12
+          );
           doc
-            .font("Helvetica")
-            .fontSize(7.5)
-            .fillColor(COLOR.text)
-            .text(task.name, cx1 + 4, barTextY, {
-              width: Math.min(rightSpace, 180),
+            .roundedRect(labelBoxX, by + 1, labelBoxWidth, BAR_HEIGHT - 2, 3)
+            .fillColor(barColor)
+            .fill();
+          if (fillPct > 0) {
+            const progressWidth = Math.min((cw * fillPct) / 100, labelBoxWidth);
+            if (progressWidth > 0) {
+              doc
+                .roundedRect(labelBoxX, by + 1, progressWidth, BAR_HEIGHT - 2, 3)
+                .fillColor(COLOR.barProgress)
+                .fill();
+            }
+          }
+          doc
+            .font("Helvetica-Bold")
+            .fontSize(8.3)
+            .fillColor("#FFFFFF")
+            .text(attachedLabel, labelBoxX + 6, barTextY, {
+              width: labelBoxWidth - 12,
               align: "left",
-              ellipsis: true,
               lineBreak: false,
             });
         }
@@ -894,8 +1288,8 @@ function drawRows(
 // current page — a half-arrow that vanishes off the bottom looks worse
 // than no arrow at all.
 
-const ARROW_HEAD_LEN = 5;
-const ARROW_HEAD_WIDTH = 4;
+const ARROW_HEAD_LEN = 6;
+const ARROW_HEAD_WIDTH = 5;
 const ELBOW_GAP = 8; // horizontal stub before the elbow
 
 function drawDependencyArrows(
@@ -920,6 +1314,10 @@ function drawDependencyArrows(
   }
 
   doc.save();
+  // Clip arrows to the Gantt area — never let them draw into the task table.
+  const rowsBottom = rowsTop + pageRows.length * rowH;
+  doc.rect(ganttLeft, rowsTop, ganttRight - ganttLeft, rowsBottom - rowsTop).clip();
+  doc.lineCap("round").lineJoin("round");
 
   for (const dep of dependencies) {
     const pred = onPage.get(dep.predecessor_task_uid);
@@ -948,33 +1346,62 @@ function drawDependencyArrows(
     const y2 = succBar.y + succBar.h / 2;
 
     const isDriving = !!dep.is_driving;
+    // Bars already use the critical-path red color — arrows should always be
+    // muted gray so they don't compete with bar readability. Keep them very
+    // thin and semi-transparent: they hint at sequence without dominating.
     const isCritPath =
       showCriticalPath && pred.task.is_critical && succ.task.is_critical;
-    const stroke = isCritPath ? COLOR.critical : isDriving ? "#94A3B8" : "#5C5C66";
-    const opacity = isCritPath || isDriving ? 1 : 0.85;
+    const stroke = isCritPath ? COLOR.critical : isDriving ? "#5F9194" : "#7DA7AA";
+    const lineW  = isCritPath || isDriving ? 1.5 : 1.25;
+    const arrowOpacity = 1;
 
     doc
       .strokeColor(stroke)
       .fillColor(stroke)
-      .lineWidth(0.7)
-      .opacity(opacity);
+      .lineWidth(lineW)
+      .opacity(arrowOpacity);
 
-    // Manhattan-style routing — short stub off the predecessor edge,
-    // vertical run to the successor's row, short stub into the
-    // successor edge. Same approach the on-screen overlay uses.
+    // Manhattan routing with proper backward-connection handling.
+    // When the successor bar starts BEFORE the predecessor finishes (tight
+    // coupling or lag), the naive stub-vertical-stub path crosses left and
+    // creates a backward sweep. Instead, route AROUND: go right past the
+    // widest bar end, drop between rows, then come back to the target.
     const stub = ELBOW_GAP;
     const stubX1 = predFromFinish ? x1 + stub : x1 - stub;
-    const stubX2 = succToFinish ? x2 + stub : x2 - stub;
+    const stubX2 = succToFinish  ? x2 + stub  : x2 - stub;
+    const midY   = (y1 + y2) / 2; // midpoint for inter-row routing
 
-    doc
-      .moveTo(x1, y1)
-      .lineTo(stubX1, y1)
-      .lineTo(stubX1, y2)
-      .lineTo(stubX2, y2)
-      .lineTo(x2, y2)
-      .stroke();
+    if (stubX1 >= stubX2 && !succToFinish) {
+      // Backward routing: need to wrap around the right edge of both bars
+      const bypass = Math.max(predBar.x1, succBar.x1) + stub + 10;
+      doc
+        .moveTo(x1, y1)
+        .lineTo(bypass, y1)
+        .lineTo(bypass, y2)
+        .lineTo(x2, y2)
+        .stroke();
+    } else if (stubX1 <= stubX2 && succToFinish) {
+      // Backward routing to the FINISH of successor: wrap around left
+      const bypass = Math.min(predBar.x0, succBar.x0) - stub - 10;
+      doc
+        .moveTo(x1, y1)
+        .lineTo(bypass, y1)
+        .lineTo(bypass, y2)
+        .lineTo(x2, y2)
+        .stroke();
+    } else {
+      // Standard L-shaped routing: stub → vertical → stub → endpoint
+      doc
+        .moveTo(x1, y1)
+        .lineTo(stubX1, y1)
+        .lineTo(stubX1, midY)
+        .lineTo(stubX2, midY)
+        .lineTo(stubX2, y2)
+        .lineTo(x2, y2)
+        .stroke();
+    }
 
-    // Arrow head pointing INTO the successor edge.
+    // Tiny arrow head at the successor endpoint
     drawArrowHead(doc, x2, y2, succToFinish ? "left" : "right");
 
     doc.opacity(1);

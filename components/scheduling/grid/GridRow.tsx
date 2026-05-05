@@ -1,7 +1,7 @@
 "use client";
 
 import { memo } from "react";
-import { ChevronDown, ChevronRight, Diamond } from "lucide-react";
+import { ChevronDown, ChevronRight, Diamond, Search } from "lucide-react";
 import type { Task, Dependency, ScheduleBaselineTask } from "@/types";
 import { GRID_COLUMNS, ROW_HEIGHT, INDENT_PX, type ColumnDef, type ColumnField } from "./columns";
 import { CellEditor } from "./CellEditor";
@@ -350,6 +350,19 @@ function GridRowInner({
                   />
                 ) : (
                   <div className="h-5 w-5 shrink-0" />
+                )}
+                {task.is_permit_inspection && (
+                  <span
+                    className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                    style={{
+                      background: "rgba(245, 158, 11, 0.14)",
+                      color: "var(--color-warning, #ECC94B)",
+                    }}
+                    title="Inspection task"
+                    aria-label="Inspection task"
+                  >
+                    <Search className="h-2.5 w-2.5" strokeWidth={2.5} />
+                  </span>
                 )}
                 <span
                   className="min-w-0 truncate"

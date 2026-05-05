@@ -24,6 +24,7 @@ import {
   Lock,
   MapPin,
   Percent,
+  Search,
   X,
 } from "lucide-react";
 import type { Calendar, Dependency, Task, TaskUpdate } from "@/types";
@@ -388,6 +389,74 @@ export function TaskDetailsPanel({
                       </option>
                     ))}
                   </select>
+                )}
+
+                {fieldRow(
+                  "Inspection",
+                  <div
+                    className="flex items-center justify-between gap-3 rounded-md px-2 py-2"
+                    style={{
+                      background: "var(--bg-input, #3C3C42)",
+                      border: "1px solid var(--border-default, #3F3F46)",
+                    }}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                        style={{
+                          background: task.is_permit_inspection
+                            ? "rgba(245, 158, 11, 0.18)"
+                            : "rgba(113, 113, 122, 0.16)",
+                          color: task.is_permit_inspection
+                            ? "var(--gantt-inspection, #F59E0B)"
+                            : "var(--text-tertiary, #71717A)",
+                        }}
+                      >
+                        <Search className="h-3.5 w-3.5" strokeWidth={2.5} />
+                      </span>
+                      <div className="min-w-0">
+                        <div
+                          className="truncate text-xs font-semibold"
+                          style={{ color: "var(--text-primary, #D4D4D8)" }}
+                        >
+                          {task.is_permit_inspection
+                            ? "Inspection task enabled"
+                            : "Inspection task disabled"}
+                        </div>
+                        <div
+                          className="truncate text-[11px]"
+                          style={{ color: "var(--text-tertiary, #71717A)" }}
+                        >
+                          Highlights the task in the grid and Gantt.
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={task.is_permit_inspection}
+                      onClick={() =>
+                        onUpdateTask(task.task_uid, {
+                          is_permit_inspection: !task.is_permit_inspection,
+                        })
+                      }
+                      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                      style={{
+                        background: task.is_permit_inspection
+                          ? "var(--gantt-inspection, #F59E0B)"
+                          : "var(--border-default, #3F3F46)",
+                      }}
+                    >
+                      <span
+                        className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform"
+                        style={{
+                          transform: task.is_permit_inspection
+                            ? "translateX(18px)"
+                            : "translateX(2px)",
+                        }}
+                      />
+                    </button>
+                  </div>
                 )}
               </>
             )}

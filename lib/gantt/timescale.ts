@@ -84,7 +84,8 @@ export interface GanttDateRange {
 
 /**
  * Compute the Gantt date range from project start and task dates.
- * Adds padding on both sides for visual breathing room.
+ * Adds zoom-aware padding — minimal lead-in so the chart starts near the first
+ * real task, and a short trailing buffer that scales with the zoom level.
  */
 export function computeDateRange(
   projectStart: Date,
@@ -106,20 +107,47 @@ export function computeDateRange(
     }
   }
 
-  // Keep a small lead-in so the first bars are visible without wasting the
-  // first viewport on empty calendar space.
+  // Zoom-aware padding: the more zoomed out, the less empty space matters.
+  // pxPerDay: day=38, week=17, month=4, quarter=1.5
+  let leadInDays: number;
+  let trailingDays: number;
+  let minRangeDays: number;
+
+  if (pxPerDay >= 30) {
+    // Day view — tight padding, tasks should fill the viewport
+    leadInDays = 1;
+    trailingDays = 5;
+    minRangeDays = 14;
+  } else if (pxPerDay >= 12) {
+    // Week view
+    leadInDays = 1;
+    trailingDays = 7;
+    minRangeDays = 28;
+  } else if (pxPerDay >= 3) {
+    // Month view
+    leadInDays = 1;
+    trailingDays = 14;
+    minRangeDays = 60;
+  } else {
+    // Quarter/year view — slightly more breathing room
+    leadInDays = 1;
+    trailingDays = 21;
+    minRangeDays = 90;
+  }
+
+  // One day lead-in so the very first bar edge isn't flush against the left.
   const refStart = new Date(minDate);
-  refStart.setDate(refStart.getDate() - 3);
+  refStart.setDate(refStart.getDate() - leadInDays);
   refStart.setHours(0, 0, 0, 0);
 
   const refEnd = new Date(maxDate);
-  refEnd.setDate(refEnd.getDate() + 30);
+  refEnd.setDate(refEnd.getDate() + trailingDays);
   refEnd.setHours(23, 59, 59, 999);
 
-  // Ensure minimum 90 days range
-  const minRange = 90 * 24 * 60 * 60 * 1000;
-  if (refEnd.getTime() - refStart.getTime() < minRange) {
-    refEnd.setTime(refStart.getTime() + minRange);
+  // Enforce a minimum visible range so the chart never looks collapsed.
+  const minRangeMs = minRangeDays * 24 * 60 * 60 * 1000;
+  if (refEnd.getTime() - refStart.getTime() < minRangeMs) {
+    refEnd.setTime(refStart.getTime() + minRangeMs);
   }
 
   const totalWidth = dateToX(refEnd, refStart, pxPerDay);
@@ -364,10 +392,17 @@ export function getNonWorkingReason(
     const windows = workweek[getDayKey(date)];
     if (windows && windows.length > 0) return null;
 
-    // If weekend day with no windows but allow_weekend_work is on,
-    // treat as working (fall back to Monday pattern)
+    // Legacy/global weekend flag: only fall back to Monday's pattern when
+    // BOTH weekend days are otherwise empty. This keeps the newer
+    // Saturday/Sunday-specific controls behaving independently.
     const dow = date.getDay();
-    if ((dow === 0 || dow === 6) && calendar.allow_weekend_work) {
+    const hasExplicitWeekendPattern =
+      (workweek.sat?.length ?? 0) > 0 || (workweek.sun?.length ?? 0) > 0;
+    if (
+      (dow === 0 || dow === 6) &&
+      calendar.allow_weekend_work &&
+      !hasExplicitWeekendPattern
+    ) {
       const monWindows = workweek.mon;
       if (monWindows && monWindows.length > 0) return null;
     }

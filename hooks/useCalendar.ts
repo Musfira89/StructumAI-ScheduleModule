@@ -27,7 +27,35 @@ function invalidateProjectSchedulerQueries(
         ) &&
         query.queryKey[1] === projectId,
     }),
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        Array.isArray(query.queryKey) &&
+        query.queryKey[0] === "schedule-bootstrap" &&
+        query.queryKey[1] === projectId,
+    }),
   ]);
+}
+
+function patchBootstrapCalendars(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string,
+  updater: (calendars: Calendar[]) => Calendar[]
+) {
+  queryClient.setQueriesData(
+    {
+      predicate: (query) =>
+        Array.isArray(query.queryKey) &&
+        query.queryKey[0] === "schedule-bootstrap" &&
+        query.queryKey[1] === projectId,
+    },
+    (current: any) =>
+      current
+        ? {
+            ...current,
+            calendars: updater(Array.isArray(current.calendars) ? current.calendars : []),
+          }
+        : current
+  );
 }
 
 export function useCalendars(projectId: string) {
@@ -55,6 +83,7 @@ export function useCreateCalendar(projectId: string) {
     },
     onSuccess: (calendar) => {
       queryClient.setQueryData<Calendar[]>(["calendars", projectId], (current = []) => [...current, calendar]);
+      patchBootstrapCalendars(queryClient, projectId, (current) => [...current, calendar]);
       toast.success("Calendar created");
     },
     onError: (error: any) => {
@@ -77,6 +106,9 @@ export function useUpdateCalendar(projectId: string) {
       queryClient.setQueryData<Calendar[]>(["calendars", projectId], (current = []) =>
         current.map((entry) => (entry.id === calendar.id ? calendar : entry))
       );
+      patchBootstrapCalendars(queryClient, projectId, (current) =>
+        current.map((entry) => (entry.id === calendar.id ? calendar : entry))
+      );
       void invalidateProjectSchedulerQueries(queryClient, projectId);
       toast.success("Calendar updated");
     },
@@ -95,6 +127,9 @@ export function useDeleteCalendar(projectId: string) {
     },
     onSuccess: (calendarId) => {
       queryClient.setQueryData<Calendar[]>(["calendars", projectId], (current = []) =>
+        current.filter((entry) => entry.id !== calendarId)
+      );
+      patchBootstrapCalendars(queryClient, projectId, (current) =>
         current.filter((entry) => entry.id !== calendarId)
       );
       void invalidateProjectSchedulerQueries(queryClient, projectId);

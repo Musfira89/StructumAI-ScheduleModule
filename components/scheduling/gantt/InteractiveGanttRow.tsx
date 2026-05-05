@@ -12,12 +12,13 @@
 //   - Connector handles: properly sized and positioned
 // ═══════════════════════════════════════════════════════════════
 
-import { memo, useCallback, useState } from "react";
-import { Check } from "lucide-react";
+import { memo, useCallback, useState, type ReactNode } from "react";
+import { Check, Search } from "lucide-react";
 import type { Task } from "@/types";
 import { dateToX, type GanttDateRange } from "@/lib/gantt/timescale";
 import { formatDuration, formatGridDate } from "@/lib/grid-helpers";
 import {
+  getWorkingWindows,
   isWorkingDay,
   type CalendarData,
 } from "@/lib/scheduling/calendar-resolver";
@@ -27,6 +28,46 @@ const BAR_HEIGHT = 22;
 const ROW_HEIGHT = 32;
 const EDGE_HIT_ZONE = 6;
 const CONNECTOR_SIZE = 7;
+
+function InspectionIcon({ inside = false }: { inside?: boolean }) {
+  return (
+    <Search
+      className="h-3 w-3 shrink-0"
+      strokeWidth={2.5}
+      style={{
+        color: inside
+          ? "rgba(255,255,255,0.92)"
+          : "var(--gantt-inspection, #F59E0B)",
+      }}
+      aria-hidden="true"
+    />
+  );
+}
+
+function LabelPill({
+  children,
+  background,
+  borderColor,
+}: {
+  children: ReactNode;
+  background: string;
+  borderColor?: string;
+}) {
+  return (
+    <span
+      className="inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold"
+      style={{
+        color: "#FFFFFF",
+        background,
+        border: borderColor ? `1px solid ${borderColor}` : "1px solid transparent",
+        boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
+        textShadow: "0 1px 2px rgba(0,0,0,0.35)",
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -102,7 +143,8 @@ function resolveTaskCalendar(
   return {
     ...calendarData,
     allow_weekend_work:
-      Boolean(calendarData.allow_weekend_work) || overrideSat || overrideSun,
+      Boolean(calendarData.allow_weekend_work) ||
+      Boolean(task.weekend_work_override),
     workweek: {
       ...calendarData.workweek,
       sat:
@@ -130,26 +172,93 @@ function buildBarSegments(
   const MS_PER_DAY = 86_400_000;
   const startMs = startDate.getTime();
   const finishMs = finishDate.getTime();
-  const totalDays = Math.max(1, Math.ceil((finishMs - startMs) / MS_PER_DAY));
+  if (finishMs <= startMs) {
+    return [{ relX: 0, w: 1, isWorking: true }];
+  }
+
+  const resolvedCalendar = resolveTaskCalendar(calendarData, task);
+  if (!resolvedCalendar) {
+    return [
+      {
+        relX: 0,
+        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * pxPerDay, 1),
+        isWorking: true,
+      },
+    ];
+  }
+
+  const workingIntervals: Array<{ start: number; end: number }> = [];
+  const cursor = new Date(startDate);
+  cursor.setHours(0, 0, 0, 0);
+  const endDay = new Date(finishDate);
+  endDay.setHours(0, 0, 0, 0);
+
+  while (cursor <= endDay) {
+    const windows = getWorkingWindows(cursor, resolvedCalendar);
+    for (const [winStart, winEnd] of windows) {
+      const [startHour, startMinute] = winStart.split(":").map(Number);
+      const [endHour, endMinute] = winEnd.split(":").map(Number);
+      const windowStart = new Date(cursor);
+      windowStart.setHours(startHour, startMinute, 0, 0);
+      const windowEnd = new Date(cursor);
+      windowEnd.setHours(endHour, endMinute, 0, 0);
+
+      const effectiveStart = Math.max(startMs, windowStart.getTime());
+      const effectiveEnd = Math.min(finishMs, windowEnd.getTime());
+      if (effectiveEnd > effectiveStart) {
+        workingIntervals.push({ start: effectiveStart, end: effectiveEnd });
+      }
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  if (workingIntervals.length === 0) {
+    return [
+      {
+        relX: 0,
+        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * pxPerDay, 1),
+        isWorking: false,
+      },
+    ];
+  }
+
+  workingIntervals.sort((a, b) => a.start - b.start);
 
   const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
-  let segRelStart = 0;
-  let segWorking = isDayWorking(startDate, calendarData, task);
+  let segmentCursor = startMs;
 
-  for (let i = 1; i <= totalDays; i++) {
-    const dayDate = new Date(startMs + i * MS_PER_DAY);
-    const isLast = i === totalDays;
-    const isWorking =
-      isLast ? segWorking : isDayWorking(dayDate, calendarData, task);
-
-    if (isWorking !== segWorking || isLast) {
-      const segEndDate = isLast ? finishDate : dayDate;
-      const segRelEnd =
-        ((segEndDate.getTime() - startDate.getTime()) / MS_PER_DAY) * pxPerDay;
-      segments.push({ relX: segRelStart, w: Math.max(segRelEnd - segRelStart, 1), isWorking: segWorking });
-      segRelStart = segRelEnd;
-      segWorking = isWorking;
+  for (const interval of workingIntervals) {
+    if (interval.start > segmentCursor) {
+      segments.push({
+        relX: ((segmentCursor - startMs) / MS_PER_DAY) * pxPerDay,
+        w: Math.max(
+          ((interval.start - segmentCursor) / MS_PER_DAY) * pxPerDay,
+          0.75
+        ),
+        isWorking: false,
+      });
     }
+
+    segments.push({
+      relX: ((interval.start - startMs) / MS_PER_DAY) * pxPerDay,
+      w: Math.max(
+        ((interval.end - interval.start) / MS_PER_DAY) * pxPerDay,
+        1
+      ),
+      isWorking: true,
+    });
+    segmentCursor = Math.max(segmentCursor, interval.end);
+  }
+
+  if (segmentCursor < finishMs) {
+    segments.push({
+      relX: ((segmentCursor - startMs) / MS_PER_DAY) * pxPerDay,
+      w: Math.max(
+        ((finishMs - segmentCursor) / MS_PER_DAY) * pxPerDay,
+        0.75
+      ),
+      isWorking: false,
+    });
   }
 
   return segments;
@@ -233,12 +342,14 @@ function InteractiveGanttRowInner({
 
   const pctComplete = Number(task.percent_complete) || 0;
   const progressWidth = Math.round((pctComplete / 100) * barWidth);
+  const isInspection = task.is_permit_inspection;
 
   const tooltip = [
     task.name,
     `${formatGridDate(task.start_at)} → ${formatGridDate(task.finish_at)}`,
     `Duration: ${formatDuration(task.duration_minutes, 8)}`,
     pctComplete > 0 ? `Complete: ${Math.round(pctComplete)}%` : null,
+    isInspection ? "Inspection Task" : null,
     isCritical ? "⚠ Critical Path" : null,
   ].filter(Boolean).join("\n");
 
@@ -287,17 +398,15 @@ function InteractiveGanttRowInner({
             <Check className="h-3 w-3 text-white drop-shadow" strokeWidth={3} />
           </div>
         )}
-        {/* Milestone label — theme-aware text colour. */}
+        {/* Milestone label — keep it readable in both themes. */}
         <div
           className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap"
           style={{ left: size / 2 + 8 }}
         >
-          <span
-            className="text-[10px] font-medium"
-            style={{ color: "var(--text-primary)" }}
-          >
-            {task.name}
-          </span>
+          <LabelPill background="rgba(15,23,42,0.72)">
+            {isInspection && <InspectionIcon />}
+            <span className="truncate">{task.name}</span>
+          </LabelPill>
         </div>
         {/* Connector handles */}
         {(hovered || isConnectorDragging) && (
@@ -352,14 +461,14 @@ function InteractiveGanttRowInner({
           className="absolute flex items-center"
           style={{ top: 0, left: 0, height: sy, maxWidth: barWidth + 150 }}
         >
-          <span
-            className="truncate text-[10px] font-semibold"
-            style={{
-              color: isCritical ? criticalColor : "var(--text-primary)",
-            }}
+          <LabelPill
+            background={
+              isCritical ? "rgba(245,101,101,0.92)" : "rgba(15,23,42,0.72)"
+            }
           >
-            {task.name}
-          </span>
+            {isInspection && <InspectionIcon />}
+            <span className="truncate">{task.name}</span>
+          </LabelPill>
         </div>
 
         {/* Main horizontal bar — thin, solid colour */}
@@ -431,30 +540,33 @@ function InteractiveGanttRowInner({
   const isDragging = dragState?.taskUid === task.task_uid;
   const barColor = isCritical
     ? "var(--gantt-critical, #F56565)"
+    : isInspection
+    ? "var(--gantt-inspection, #F59E0B)"
     : "var(--gantt-bar, var(--brand-teal, #2DBDB6))";
   const barHoverColor = isCritical
     ? "var(--gantt-critical-hover, #FC8181)"
+    : isInspection
+    ? "var(--gantt-inspection-hover, #FBBF24)"
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
-  // Label placement: inside if bar is wide enough, outside-right if too narrow
+  // Label placement: show inside when the bar is wide enough; otherwise use
+  // an attached nameplate that starts on the bar and extends right so the
+  // full task name stays readable.
   const labelText = task.name;
-  const estimatedLabelWidth = labelText.length * 6.2 + 16; // rough px estimate
-  const showLabelInside = barWidth >= estimatedLabelWidth;
+  const estimatedLabelWidth = labelText.length * 6.2 + (isInspection ? 30 : 16); // rough px estimate
 
-  // Non-working day segmentation: honor the actual resolved calendar,
-  // including holidays, exceptions, and per-task Saturday/Sunday overrides.
-  const resolvedTaskCalendar = resolveTaskCalendar(calendarData, task);
-  const needsSegmentation = !isDragging && Boolean(resolvedTaskCalendar);
-
-  const barSegments = needsSegmentation
-    ? buildBarSegments(
-        startDate,
-        finishDate,
-        pxPerDay,
-        resolvedTaskCalendar,
-        task
-      )
-    : null;
+  // Non-working day segmentation is disabled — bars render as solid continuous
+  // blocks (MS Project style). The task's start_at/finish_at already accounts
+  // for non-working days in the scheduling engine; fragmenting the bar adds
+  // visual noise without conveying additional information.
+  const barSegments = null;
+  const usableLabelWidth = barWidth;
+  const showLabelInside = usableLabelWidth >= estimatedLabelWidth;
+  const insideLabelLeft = 0;
+  const attachedLabelWidth = Math.max(
+    barWidth,
+    Math.min(Math.max(estimatedLabelWidth + 10, 58), 320)
+  );
 
   // Determine the fill color (resolved once, used across segments)
   const fillColor = hovered && !isDragging ? barHoverColor : barColor;
@@ -576,31 +688,61 @@ function InteractiveGanttRowInner({
           legible on the teal bar AND on the darker teal progress
           overlay, in both light and dark themes. */}
       {showLabelInside && (
-        <div className="pointer-events-none absolute inset-0 flex items-center px-2">
+        <div
+          className="pointer-events-none absolute flex items-center px-2"
+          style={{
+            left: insideLabelLeft,
+            top: 0,
+            width: usableLabelWidth,
+            height: BAR_HEIGHT,
+          }}
+        >
           <span
-            className="truncate text-[10.5px] font-semibold"
+            className="inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
             style={{
               color: "#FFFFFF",
               textShadow: "0 1px 2px rgba(0,0,0,0.45)",
             }}
           >
-            {labelText}
+            {isInspection && <InspectionIcon inside />}
+            <span className="truncate">{labelText}</span>
           </span>
         </div>
       )}
 
-      {/* Label OUTSIDE bar (to the right) when bar is too narrow.
-          Theme-aware text colour so it's readable in light mode. */}
+      {/* Attached label plate for narrow bars. It starts on the task bar so
+          the task still reads as one named bar instead of a second object. */}
       {!showLabelInside && (
         <div
-          className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap"
-          style={{ left: barWidth + 6 }}
+          className="pointer-events-none absolute left-0 top-0 flex items-center px-2"
+          style={{
+            width: attachedLabelWidth,
+            height: BAR_HEIGHT,
+            background: fillColor,
+            borderRadius: 4,
+            boxShadow: barBoxShadow,
+            opacity: isDragging ? 0.94 : 1,
+          }}
         >
+          {progressWidth > 0 && (
+            <div
+              className="absolute left-0 top-0 h-full"
+              style={{
+                width: Math.min(progressWidth, attachedLabelWidth),
+                background: "var(--gantt-progress-fill, rgba(0,0,0,0.22))",
+                borderRadius: "4px 0 0 4px",
+              }}
+            />
+          )}
           <span
-            className="text-[10px] font-medium"
-            style={{ color: "var(--text-secondary)" }}
+            className="relative z-[1] inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
+            style={{
+              color: "#FFFFFF",
+              textShadow: "0 1px 2px rgba(0,0,0,0.45)",
+            }}
           >
-            {labelText}
+            {isInspection && <InspectionIcon inside />}
+            <span className="truncate">{labelText}</span>
           </span>
         </div>
       )}

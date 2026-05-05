@@ -11,6 +11,7 @@ import {
 import { createCalendarSchema, updateCalendarSchema } from "@/lib/validation/schemas";
 import { calendarsRepository } from "@/services/repositories/calendars.repository";
 import { schedulesRepository } from "@/services/repositories/schedules.repository";
+import { tasksRepository } from "@/services/repositories/tasks.repository";
 import { recalculateSchedule } from "@/services/recalc.service";
 import type { CalendarCreate, CalendarUpdate } from "@/types";
 
@@ -70,7 +71,21 @@ export const calendarsController = {
       if (!calendar) return apiError("Update failed", 500, "INTERNAL_ERROR");
 
       const schedules = await schedulesRepository.findByProject(ctx.tenantId, projectId);
-      await Promise.all(schedules.map((s) => recalculateSchedule(s.id)));
+      const scheduleRefs = await Promise.all(
+        schedules.map(async (schedule) => {
+          if (schedule.default_calendar_id === calendarId) return schedule.id;
+          const tasks = await tasksRepository.findBySchedule(schedule.id);
+          return tasks.some((task) => task.calendar_id === calendarId && !task.archived_at)
+            ? schedule.id
+            : null;
+        })
+      );
+
+      await Promise.all(
+        scheduleRefs
+          .filter((scheduleId): scheduleId is string => Boolean(scheduleId))
+          .map((scheduleId) => recalculateSchedule(scheduleId))
+      );
 
       return apiSuccess({ calendar }, "Calendar updated");
     } catch (err) {

@@ -598,12 +598,6 @@ export function SchedulingWorkspace({
       }
     | null
   >(null);
-  const thresholdDays = Math.round(
-    (schedule?.critical_threshold ?? 0) / (hoursPerDay * 60)
-  );
-  const [thresholdInput, setThresholdInput] = useState(String(thresholdDays));
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const flagsMenuRef = useRef<HTMLDivElement | null>(null);
   const calendars = useMemo(() => {
     const loaded = calendarsQuery.data ?? [];
     if (loaded.length > 0) return loaded;
@@ -613,6 +607,20 @@ export function SchedulingWorkspace({
     () => new Map(calendars.map((entry) => [entry.id, entry])),
     [calendars]
   );
+  const effectiveDefaultCalendar = useMemo(() => {
+    if (schedule?.default_calendar_id) {
+      return calendarsById.get(schedule.default_calendar_id) ?? calendar ?? null;
+    }
+    return calendar ?? calendars[0] ?? null;
+  }, [schedule?.default_calendar_id, calendarsById, calendar, calendars]);
+  const effectiveHoursPerDay =
+    effectiveDefaultCalendar?.hours_per_day ?? hoursPerDay;
+  const thresholdDays = Math.round(
+    (schedule?.critical_threshold ?? 0) / (effectiveHoursPerDay * 60)
+  );
+  const [thresholdInput, setThresholdInput] = useState(String(thresholdDays));
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const flagsMenuRef = useRef<HTMLDivElement | null>(null);
   const savedViews = savedViewsQuery.data ?? [];
   const hiddenBuiltInViewIds = useMemo(() => {
     const raw = schedule?.view_state?.hidden_builtin_views;
@@ -728,7 +736,7 @@ export function SchedulingWorkspace({
 
   const commitCriticalThreshold = useCallback(() => {
     const nextDays = Math.max(0, Math.round(Number(thresholdInput) || 0));
-    const nextMinutes = nextDays * hoursPerDay * 60;
+    const nextMinutes = nextDays * effectiveHoursPerDay * 60;
     if (nextMinutes === (schedule?.critical_threshold ?? 0)) {
       setThresholdInput(String(nextDays));
       return;
@@ -736,7 +744,7 @@ export function SchedulingWorkspace({
     updateScheduleMutation.mutate({ critical_threshold: nextMinutes });
   }, [
     thresholdInput,
-    hoursPerDay,
+    effectiveHoursPerDay,
     schedule?.critical_threshold,
     updateScheduleMutation,
   ]);
@@ -1248,7 +1256,7 @@ export function SchedulingWorkspace({
           });
           break;
         case "duration": {
-          const { minutes, error } = parseDuration(rawValue, hoursPerDay);
+          const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
           if (task) {
             pushUndo({
@@ -1338,7 +1346,7 @@ export function SchedulingWorkspace({
           break;
         }
         case "remaining_duration": {
-          const { minutes, error } = parseDuration(rawValue, hoursPerDay);
+          const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
           updateTaskMutation.mutate({
             taskUid,
@@ -1388,7 +1396,7 @@ export function SchedulingWorkspace({
           break;
       }
     },
-    [updateTaskMutation, updatePredsMutation, hoursPerDay, taskMap, pushUndo]
+    [updateTaskMutation, updatePredsMutation, effectiveHoursPerDay, taskMap, pushUndo]
   );
 
   // ── Gantt date range ───────────────────────────────────────
@@ -1413,8 +1421,8 @@ export function SchedulingWorkspace({
   );
 
   const nonWorkingColumns = useMemo(
-    () => generateNonWorkingColumns(dateRange, pxPerDay, calendar),
-    [dateRange, pxPerDay, calendar]
+    () => generateNonWorkingColumns(dateRange, pxPerDay, effectiveDefaultCalendar),
+    [dateRange, pxPerDay, effectiveDefaultCalendar]
   );
 
   // Today line position
@@ -1529,7 +1537,7 @@ export function SchedulingWorkspace({
     taskMap,
     dateRange,
     pxPerDay,
-    hoursPerDay,
+    hoursPerDay: effectiveHoursPerDay,
     onCommitMove: handleCommitMove,
     onCommitResize: handleCommitResize,
     onCommitLink: handleCommitLink,
@@ -2066,11 +2074,11 @@ export function SchedulingWorkspace({
     [updateTaskMutation, closeRowMenu]
   );
 
-  const setTaskInspection = useCallback(
+  const toggleTaskInspection = useCallback(
     (task: Task) => {
       updateTaskMutation.mutate({
         taskUid: task.task_uid,
-        patch: { is_permit_inspection: true },
+        patch: { is_permit_inspection: !task.is_permit_inspection },
       });
       closeRowMenu();
     },
@@ -2267,13 +2275,12 @@ export function SchedulingWorkspace({
       scheduleDefaultCalendarId={schedule?.default_calendar_id}
       onSetScheduleDefault={handleSetScheduleDefaultCalendar}
       onClose={closeSidePanels}
-      onCalendarSaved={() => recalculateMutation.mutate()}
     />
   ) : detailsPanelOpen && selectedTask ? (
     <TaskDetailsPanel
       task={selectedTask}
       calendars={calendars}
-      hoursPerDay={hoursPerDay}
+      hoursPerDay={effectiveHoursPerDay}
       onUpdateTask={handleTaskDetailsUpdate}
       predecessors={selectedPreds}
       taskMap={taskMap}
@@ -2408,6 +2415,20 @@ export function SchedulingWorkspace({
                         className="scheduler-menu-item"
                       >
                         🔍 Set as Inspection
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          bulkSetFlag(
+                            selectedTaskUids,
+                            { is_permit_inspection: false },
+                            "Cleared inspection flag"
+                          );
+                          setBulkMenuOpen(false);
+                        }}
+                        className="scheduler-menu-item"
+                      >
+                        Clear Inspection
                       </button>
                       <button
                         type="button"
@@ -2769,7 +2790,8 @@ export function SchedulingWorkspace({
                 selectedTaskUid={selectedTaskUid}
                 checkedTaskUids={checkedTaskUids}
                 showCriticalPath={showCriticalPath}
-                hoursPerDay={hoursPerDay}
+                timescale={timescale}
+                hoursPerDay={effectiveHoursPerDay}
               />
 
               <div className="scheduler-separator" />
@@ -3166,7 +3188,7 @@ export function SchedulingWorkspace({
                         commitEdit(row.task.task_uid, field, value)
                       }
                       onCancelEdit={() => setEditing(null)}
-                      hoursPerDay={hoursPerDay}
+                      hoursPerDay={effectiveHoursPerDay}
                     />
                   </div>
                 );
@@ -3200,7 +3222,7 @@ export function SchedulingWorkspace({
                 zoom={timescale}
                 scrollLeft={ganttScrollLeft}
                 viewportWidth={ganttViewportWidth}
-                calendar={calendar}
+                calendar={effectiveDefaultCalendar}
               />
             </div>
           </div>
@@ -3318,7 +3340,7 @@ export function SchedulingWorkspace({
                         baselineTask={baselineTaskMap.get(row.task.task_uid)!}
                         dateRange={dateRange}
                         pxPerDay={pxPerDay}
-                        hoursPerDay={hoursPerDay}
+                        hoursPerDay={effectiveHoursPerDay}
                         isMilestone={row.task.is_milestone}
                       />
                     )}
@@ -3337,8 +3359,8 @@ export function SchedulingWorkspace({
                       isConnectorDragging={isConnectorDragging}
                       calendarData={
                         row.task.calendar_id
-                          ? calendarsById.get(row.task.calendar_id) ?? calendar ?? null
-                          : calendar ?? null
+                          ? calendarsById.get(row.task.calendar_id) ?? effectiveDefaultCalendar ?? null
+                          : effectiveDefaultCalendar ?? null
                       }
                       onSelect={() =>
                         selectAndRevealTask(row.task.task_uid, false)
@@ -3564,12 +3586,17 @@ export function SchedulingWorkspace({
           selectedTaskUids.length > 1 &&
           selectedTaskUids.includes(rowMenu.task.task_uid);
         const targets = isBulk ? selectedTaskUids : [rowMenu.task.task_uid];
+        const inspectionActive =
+          isBulk
+            ? targets.every((uid) => taskMap.get(uid)?.is_permit_inspection)
+            : rowMenu.task.is_permit_inspection;
         return (
           <GridRowContextMenu
             x={rowMenu.x}
             y={rowMenu.y}
             task={rowMenu.task}
             bulkCount={isBulk ? targets.length : 0}
+            inspectionActive={inspectionActive}
             onIndent={() => {
               if (isBulk) bulkIndent(targets);
               else handleIndentOutdent(rowMenu.task.task_uid, true);
@@ -3598,16 +3625,18 @@ export function SchedulingWorkspace({
                 setTaskMilestone(rowMenu.task);
               }
             }}
-            onSetInspection={() => {
+            onToggleInspection={() => {
               if (isBulk) {
                 bulkSetFlag(
                   targets,
-                  { is_permit_inspection: true },
-                  "Set as Inspection"
+                  { is_permit_inspection: !inspectionActive },
+                  inspectionActive
+                    ? "Cleared inspection flag"
+                    : "Set as Inspection"
                 );
                 closeRowMenu();
               } else {
-                setTaskInspection(rowMenu.task);
+                toggleTaskInspection(rowMenu.task);
               }
             }}
             onClose={closeRowMenu}
@@ -3855,13 +3884,14 @@ function GridRowContextMenu({
   y,
   task,
   bulkCount = 0,
+  inspectionActive = false,
   onIndent,
   onOutdent,
   onInsertAbove,
   onInsertBelow,
   onDelete,
   onSetMilestone,
-  onSetInspection,
+  onToggleInspection,
   onClose,
 }: {
   x: number;
@@ -3871,13 +3901,14 @@ function GridRowContextMenu({
    *  (the right-clicked row is one of them). The header & action labels
    *  reflect the batch size. */
   bulkCount?: number;
+  inspectionActive?: boolean;
   onIndent: () => void;
   onOutdent: () => void;
   onInsertAbove: () => void;
   onInsertBelow: () => void;
   onDelete: () => void;
   onSetMilestone: () => void;
-  onSetInspection: () => void;
+  onToggleInspection: () => void;
   onClose: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -3960,7 +3991,19 @@ function GridRowContextMenu({
           ? "✦ Milestone (active)"
           : "Set as Milestone"}
       </button>
-      <button className={itemClass} onClick={onSetInspection}>
+      <button
+        className={itemClass}
+        onClick={onToggleInspection}
+        title={
+          bulkCount > 0
+            ? inspectionActive
+              ? "Clear inspection flag for selected tasks"
+              : "Mark selected tasks as inspection"
+            : task.is_permit_inspection
+            ? "Clear inspection flag"
+            : "Mark task as inspection"
+        }
+      >
         {bulkCount > 0
           ? `🔍 Set ${bulkCount} as Inspection`
           : task.is_permit_inspection
