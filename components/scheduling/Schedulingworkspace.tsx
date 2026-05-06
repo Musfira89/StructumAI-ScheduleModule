@@ -2264,6 +2264,9 @@ export function SchedulingWorkspace({
     },
     [updateScheduleMutation]
   );
+  const handleCalendarSaved = useCallback(() => {
+    void calendarsQuery.refetch();
+  }, [calendarsQuery]);
 
   const virtualItems = virtualizer.getVirtualItems();
   const totalVirtualHeight = virtualizer.getTotalSize();
@@ -2274,6 +2277,7 @@ export function SchedulingWorkspace({
       calendars={calendars}
       scheduleDefaultCalendarId={schedule?.default_calendar_id}
       onSetScheduleDefault={handleSetScheduleDefaultCalendar}
+      onCalendarSaved={handleCalendarSaved}
       onClose={closeSidePanels}
     />
   ) : detailsPanelOpen && selectedTask ? (

@@ -54,7 +54,9 @@ export function mapSchedule(row: DbRow): Schedule {
 }
 
 export function mapCalendar(row: DbRow): Calendar {
-  const workweek = asJsonObject(row.workweek) as unknown as Calendar["workweek"];
+  const workweek = normalizeWorkweek(
+    asJsonObject(row.workweek) as Partial<Calendar["workweek"]>
+  );
   const holidays = asJsonArray(row.holidays) as unknown as Calendar["holidays"];
   const exceptions = asJsonArray(row.exceptions) as unknown as Calendar["exceptions"];
   return {
@@ -72,6 +74,30 @@ export function mapCalendar(row: DbRow): Calendar {
     archived_at: asNullableIso(row.archived_at),
     created_at: asIso(row.created_at),
     updated_at: asIso(row.updated_at),
+  };
+}
+
+function normalizeWorkweek(
+  input: Partial<Calendar["workweek"]> | null | undefined
+): Calendar["workweek"] {
+  const empty: Calendar["workweek"] = {
+    mon: [],
+    tue: [],
+    wed: [],
+    thu: [],
+    fri: [],
+    sat: [],
+    sun: [],
+  };
+  if (!input) return empty;
+  return {
+    mon: Array.isArray(input.mon) ? input.mon : [],
+    tue: Array.isArray(input.tue) ? input.tue : [],
+    wed: Array.isArray(input.wed) ? input.wed : [],
+    thu: Array.isArray(input.thu) ? input.thu : [],
+    fri: Array.isArray(input.fri) ? input.fri : [],
+    sat: Array.isArray(input.sat) ? input.sat : [],
+    sun: Array.isArray(input.sun) ? input.sun : [],
   };
 }
 

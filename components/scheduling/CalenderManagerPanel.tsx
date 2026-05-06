@@ -65,12 +65,26 @@ export function CalendarManagerPanel({
   const createCalendar = useCreateCalendar(projectId);
   const updateCalendar = useUpdateCalendar(projectId);
   const deleteCalendar = useDeleteCalendar(projectId);
-  const [selectedId, setSelectedId] = useState<string | null>(calendars[0]?.id ?? null);
+  const defaultScheduleCalendar = useMemo(
+    () =>
+      calendars.find((calendar) => calendar.id === scheduleDefaultCalendarId) ??
+      calendars.find((calendar) => calendar.is_default) ??
+      null,
+    [calendars, scheduleDefaultCalendarId]
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(
+    scheduleDefaultCalendarId ?? calendars[0]?.id ?? null
+  );
+  const [hasManualSelection, setHasManualSelection] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const selectedCalendar = useMemo(
-    () => calendars.find((c) => c.id === selectedId) ?? calendars[0] ?? null,
-    [calendars, selectedId]
+    () =>
+      calendars.find((c) => c.id === selectedId) ??
+      defaultScheduleCalendar ??
+      calendars[0] ??
+      null,
+    [calendars, defaultScheduleCalendar, selectedId]
   );
   const [draft, setDraft] = useState<CalendarDraft>(() => toDraft(selectedCalendar));
   const [holidayDate, setHolidayDate] = useState("");
@@ -80,17 +94,38 @@ export function CalendarManagerPanel({
   const [exceptionWindows, setExceptionWindows] = useState("08:00-17:00");
 
   useEffect(() => {
-    if (!selectedCalendar && calendars[0]) setSelectedId(calendars[0].id);
-  }, [calendars, selectedCalendar]);
+    if (!selectedCalendar && (defaultScheduleCalendar ?? calendars[0])) {
+      setSelectedId((defaultScheduleCalendar ?? calendars[0])!.id);
+    }
+  }, [calendars, defaultScheduleCalendar, selectedCalendar]);
+
+  useEffect(() => {
+    if (!selectedId && defaultScheduleCalendar) {
+      setSelectedId(defaultScheduleCalendar.id);
+    }
+  }, [defaultScheduleCalendar, selectedId]);
+
+  useEffect(() => {
+    if (
+      !hasManualSelection &&
+      defaultScheduleCalendar &&
+      selectedId !== defaultScheduleCalendar.id
+    ) {
+      setSelectedId(defaultScheduleCalendar.id);
+    }
+  }, [defaultScheduleCalendar, hasManualSelection, selectedId]);
 
   useEffect(() => {
     setDraft(toDraft(selectedCalendar));
   }, [selectedCalendar]);
 
   const saveDisabled = !selectedCalendar || updateCalendar.isPending;
-  const isDefault =
-    selectedCalendar?.id === scheduleDefaultCalendarId ||
-    selectedCalendar?.is_default;
+  const isScheduleDefault = selectedCalendar?.id === scheduleDefaultCalendarId;
+  const isDefault = isScheduleDefault || selectedCalendar?.is_default;
+  const editingNonDefaultScheduleCalendar =
+    !!selectedCalendar &&
+    !!defaultScheduleCalendar &&
+    selectedCalendar.id !== defaultScheduleCalendar.id;
 
   return (
     <aside
@@ -143,7 +178,10 @@ export function CalendarManagerPanel({
                   <button
                     key={cal.id}
                     type="button"
-                    onClick={() => setSelectedId(cal.id)}
+                    onClick={() => {
+                      setHasManualSelection(true);
+                      setSelectedId(cal.id);
+                    }}
                     className={`group relative flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] font-medium transition-all ${
                       active
                         ? "bg-[var(--color-primary,#2DBDB6)]/12 text-[var(--sched-text)]"
@@ -173,7 +211,14 @@ export function CalendarManagerPanel({
                 <TemplateButton
                   key={tpl}
                   label={tpl}
-                  onClick={() => createCalendar.mutate(templateCalendar(tpl))}
+                  onClick={() =>
+                    createCalendar.mutate(templateCalendar(tpl), {
+                      onSuccess: (calendar) => {
+                        setHasManualSelection(true);
+                        setSelectedId(calendar.id);
+                      },
+                    })
+                  }
                 />
               ))}
             </div>
@@ -201,7 +246,7 @@ export function CalendarManagerPanel({
                 <span className="font-semibold text-[var(--sched-text)]">
                   {selectedCalendar.name}
                 </span>
-                {isDefault && (
+                {isScheduleDefault && (
                   <span className="ml-2 rounded-sm bg-[var(--color-primary,#2DBDB6)]/20 px-1 py-px text-[9px] font-bold uppercase text-[var(--color-primary,#2DBDB6)]">
                     Schedule Default
                   </span>
@@ -217,6 +262,20 @@ export function CalendarManagerPanel({
           ) : (
             <div className="flex-1 overflow-y-auto overflow-x-hidden">
               <div className="space-y-4 p-4">
+                {editingNonDefaultScheduleCalendar && (
+                  <div className="rounded-lg border border-amber-400/20 bg-amber-500/8 px-3.5 py-3 text-[12px] leading-5 text-amber-100">
+                    This schedule is currently using{" "}
+                    <span className="font-semibold text-amber-50">
+                      {defaultScheduleCalendar?.name}
+                    </span>
+                    . Changes to{" "}
+                    <span className="font-semibold text-amber-50">
+                      {selectedCalendar.name}
+                    </span>{" "}
+                    will not affect the Gantt until you set it as the schedule default
+                    or assign it to tasks directly.
+                  </div>
+                )}
 
                 {/* Name + Hours */}
                 <SectionCard>
@@ -332,16 +391,16 @@ export function CalendarManagerPanel({
                               role="switch"
                               aria-checked={isWorking}
                               onClick={() =>
-                                setDraft((p) => ({
-                                  ...p,
-                                  workweek: {
-                                    ...p.workweek,
-                                    [day]: isWorking ? [] : parseWindows(defaultHours),
-                                  },
-                                  allow_weekend_work:
-                                    day === "sat"
-                                      ? !isWorking || p.workweek.sun.length > 0
-                                      : p.workweek.sat.length > 0 || !isWorking,
+                              setDraft((p) => ({
+                                ...p,
+                                workweek: {
+                                  ...p.workweek,
+                                  [day]: isWorking ? [] : parseWindows(defaultHours),
+                                },
+                                allow_weekend_work:
+                                  day === "sat"
+                                    ? !isWorking || p.workweek.sun.length > 0
+                                    : p.workweek.sat.length > 0 || !isWorking,
                                 }))
                               }
                               className={`relative ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${

@@ -132,6 +132,7 @@
      --gantt-driving-dep:     #F56565;
      --gantt-today:           #F6AD55;
      --gantt-nonworking:      rgba(0,0,0,0.12);
+     --gantt-bar-label-color: #FFFFFF;
    
      /* ── Inputs ── */
      --input-bg:           var(--bg-input);
@@ -257,6 +258,7 @@
      --gantt-driving-dep:     #DC2626;
      --gantt-today:           #D97706;
      --gantt-nonworking:      rgba(0,0,0,0.04);
+     --gantt-bar-label-color: #000000;
 
      /* ── Inputs ── */
      --input-bg:           var(--bg-input);

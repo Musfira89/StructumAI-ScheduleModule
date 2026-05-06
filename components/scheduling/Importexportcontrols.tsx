@@ -70,6 +70,27 @@ interface PdfPreviewState {
   themeLabel: "Light" | "Dark";
 }
 
+async function extractExportErrorMessage(err: unknown): Promise<string> {
+  const fallback = "Failed to export.";
+  const responseData = (err as any)?.response?.data;
+  if (responseData instanceof Blob) {
+    try {
+      const text = await responseData.text();
+      if (!text) return fallback;
+      try {
+        const parsed = JSON.parse(text);
+        return parsed?.message ?? parsed?.error?.message ?? fallback;
+      } catch {
+        return text.slice(0, 240) || fallback;
+      }
+    } catch {
+      return fallback;
+    }
+  }
+
+  return (err as any)?.response?.data?.message ?? fallback;
+}
+
 interface Props {
   projectId: string;
   scheduleId: string;
@@ -388,6 +409,20 @@ export function ImportExportControls({
           },
           { timeout: 180000, responseType: "blob" }
         );
+        const contentType = String((res.headers as any)?.["content-type"] ?? "");
+        if (!contentType.toLowerCase().includes("application/pdf")) {
+          try {
+            const text = await new Blob([res.data]).text();
+            const parsed = JSON.parse(text);
+            throw new Error(
+              parsed?.message ?? parsed?.error?.message ?? "Failed to export."
+            );
+          } catch (parseError) {
+            throw parseError instanceof Error
+              ? parseError
+              : new Error("Failed to export.");
+          }
+        }
         // Pull the filename out of the response if the server set one,
         // otherwise fall back to a sensible default.
         const disposition = (res.headers as any)?.["content-disposition"] as
@@ -437,7 +472,7 @@ export function ImportExportControls({
       }
     } catch (err) {
       toast.dismiss("export-loading");
-      toast.error((err as any)?.response?.data?.message ?? "Failed to export.");
+      toast.error(await extractExportErrorMessage(err));
     } finally {
       setExporting(false);
     }

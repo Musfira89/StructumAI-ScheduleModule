@@ -36,7 +36,7 @@ function InspectionIcon({ inside = false }: { inside?: boolean }) {
       strokeWidth={2.5}
       style={{
         color: inside
-          ? "rgba(255,255,255,0.92)"
+          ? "var(--gantt-bar-label-color, #FFFFFF)"
           : "var(--gantt-inspection, #F59E0B)",
       }}
       aria-hidden="true"
@@ -57,7 +57,7 @@ function LabelPill({
     <span
       className="inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold"
       style={{
-        color: "#FFFFFF",
+        color: "var(--gantt-bar-label-color, #FFFFFF)",
         background,
         border: borderColor ? `1px solid ${borderColor}` : "1px solid transparent",
         boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
@@ -703,7 +703,7 @@ function InteractiveGanttRowInner({
           <span
             className="inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
             style={{
-              color: "#FFFFFF",
+              color: "var(--gantt-bar-label-color, #FFFFFF)",
               textShadow: "0 1px 2px rgba(0,0,0,0.45)",
             }}
           >
@@ -721,26 +721,13 @@ function InteractiveGanttRowInner({
           style={{
             width: attachedLabelWidth,
             height: BAR_HEIGHT,
-            background: fillColor,
-            borderRadius: 4,
-            boxShadow: barBoxShadow,
-            opacity: isDragging ? 0.94 : 1,
+            overflow: "visible",
           }}
         >
-          {progressWidth > 0 && (
-            <div
-              className="absolute left-0 top-0 h-full"
-              style={{
-                width: Math.min(progressWidth, attachedLabelWidth),
-                background: "var(--gantt-progress-fill, rgba(0,0,0,0.22))",
-                borderRadius: "4px 0 0 4px",
-              }}
-            />
-          )}
           <span
             className="relative z-[1] inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
             style={{
-              color: "#FFFFFF",
+              color: "var(--gantt-bar-label-color, #FFFFFF)",
               textShadow: "0 1px 2px rgba(0,0,0,0.45)",
             }}
           >

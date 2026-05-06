@@ -15,6 +15,29 @@ interface Envelope<T> {
 }
 
 type TaskPatch = Partial<Task> & { task_uid: string };
+const TASK_RECALC_TOAST_PREFIX = "task-recalc";
+const SCHEDULING_PATCH_KEYS: Array<keyof TaskUpdate> = [
+  "duration_minutes",
+  "start_at",
+  "finish_at",
+  "constraint_type",
+  "constraint_date",
+  "calendar_id",
+  "parent_id",
+  "weekend_work_override",
+  "sat_work_override",
+  "sun_work_override",
+  "actual_start",
+  "actual_finish",
+  "remaining_minutes",
+  "percent_complete",
+];
+
+function shouldShowRecalcToast(patch: TaskUpdate) {
+  return SCHEDULING_PATCH_KEYS.some((key) =>
+    Object.prototype.hasOwnProperty.call(patch, key)
+  );
+}
 
 function applyTaskPatches(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -129,6 +152,14 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
       patch: TaskUpdate;
     }) => {
       await queryClient.cancelQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      const showRecalcToast = shouldShowRecalcToast(patch);
+      const recalcToastId = `${TASK_RECALC_TOAST_PREFIX}:${scheduleId}`;
+      if (showRecalcToast) {
+        toast.loading("Recalculating schedule...", {
+          id: recalcToastId,
+          description: "Dates and dependency logic are being refreshed.",
+        });
+      }
 
       const previousTasks =
         queryClient.getQueryData<Task[]>(["tasks", projectId, scheduleId]) ?? [];
@@ -151,9 +182,10 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
         );
       }
 
-      return { previousTasks, previousTask, taskUid };
+      return { previousTasks, previousTask, taskUid, recalcToastId, showRecalcToast };
     },
     onSuccess: (data) => {
+      toast.dismiss(`${TASK_RECALC_TOAST_PREFIX}:${scheduleId}`);
       useTaskStore.getState().upsertTask(data.task);
       queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
         current.map((task) => (task.task_uid === data.task.task_uid ? data.task : task))
@@ -168,8 +200,11 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
         previousTasks: Task[];
         previousTask: Task | null;
         taskUid: string;
+        recalcToastId?: string;
+        showRecalcToast?: boolean;
       }
     ) => {
+      toast.dismiss(`${TASK_RECALC_TOAST_PREFIX}:${scheduleId}`);
       if (context?.previousTasks?.length) {
         queryClient.setQueryData<Task[]>(
           ["tasks", projectId, scheduleId],
