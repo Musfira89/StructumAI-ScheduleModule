@@ -1,16 +1,30 @@
-import { mutateData, nowIso, readData } from "@/hooks";
 import type { BaselineSnapshot, ScheduleBaseline, ScheduleBaselineTask } from "@/types";
-import { v4 as uuidv4 } from "uuid";
+import { mapBaseline, mapBaselineSnapshot, mapBaselineTask, queryDb, withTransaction } from "./repo-db";
 
 export const baselinesRepository = {
   async findPrimary(scheduleId: string): Promise<BaselineSnapshot | null> {
-    const data = await readData();
-    const baseline = data.baselines.find((entry) => entry.schedule_id === scheduleId) ?? null;
-    if (!baseline) return null;
-    const tasks = data.baselineTasks
-      .filter((entry) => entry.baseline_id === baseline.baseline_id)
-      .sort((a, b) => a.display_id - b.display_id);
-    return { baseline, tasks };
+    const baselineResult = await queryDb(
+      `
+        SELECT *
+        FROM schedule_baselines
+        WHERE schedule_id = $1
+        ORDER BY captured_at DESC
+        LIMIT 1
+      `,
+      [scheduleId]
+    );
+    if (!baselineResult.rows[0]) return null;
+
+    const taskResult = await queryDb(
+      `
+        SELECT *
+        FROM schedule_baseline_tasks
+        WHERE baseline_id = $1
+        ORDER BY display_id ASC
+      `,
+      [baselineResult.rows[0].baseline_id]
+    );
+    return mapBaselineSnapshot(baselineResult.rows[0], taskResult.rows);
   },
 
   async savePrimary(input: {
@@ -19,54 +33,74 @@ export const baselinesRepository = {
     projectId: string;
     name: string;
   }): Promise<BaselineSnapshot> {
-    return mutateData(async (data) => {
-      const now = nowIso();
-      data.baselines = data.baselines.filter((entry) => entry.schedule_id !== input.scheduleId);
-      data.baselineTasks = data.baselineTasks.filter((entry) => {
-        const baseline = data.baselines.find((item) => item.baseline_id === entry.baseline_id);
-        return Boolean(baseline);
-      });
+    return withTransaction(async (client) => {
+      const prior = await client.query(
+        `
+          SELECT baseline_id
+          FROM schedule_baselines
+          WHERE schedule_id = $1
+        `,
+        [input.scheduleId]
+      );
+      if (prior.rows.length > 0) {
+        await client.query(
+          `
+            DELETE FROM schedule_baselines
+            WHERE schedule_id = $1
+          `,
+          [input.scheduleId]
+        );
+      }
 
-      const baseline: ScheduleBaseline = {
-        baseline_id: uuidv4(),
-        schedule_id: input.scheduleId,
-        tenant_id: input.tenantId,
-        project_id: input.projectId,
-        name: input.name,
-        captured_at: now,
-        s3_key: null,
-        created_at: now,
+      const baselineInsert = await client.query(
+        `
+          INSERT INTO schedule_baselines (
+            schedule_id, tenant_id, project_id, name, captured_at, s3_key
+          ) VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, NULL)
+          RETURNING *
+        `,
+        [input.scheduleId, input.tenantId, input.projectId, input.name]
+      );
+      const baseline = mapBaseline(baselineInsert.rows[0]);
+
+      const tasksResult = await client.query(
+        `
+          INSERT INTO schedule_baseline_tasks (
+            baseline_id, task_uid, display_id, task_name,
+            baseline_start, baseline_finish, baseline_duration_minutes
+          )
+          SELECT
+            $1,
+            task_uid,
+            display_id,
+            name,
+            start_at,
+            finish_at,
+            duration_minutes
+          FROM tasks
+          WHERE schedule_id = $2
+            AND archived_at IS NULL
+          ORDER BY sort_order ASC
+          RETURNING *
+        `,
+        [baseline.baseline_id, input.scheduleId]
+      );
+
+      return {
+        baseline,
+        tasks: tasksResult.rows.map(mapBaselineTask),
       };
-
-      const tasks = data.tasks
-        .filter((task) => task.schedule_id === input.scheduleId && !task.archived_at)
-        .sort((a, b) => a.sort_order - b.sort_order)
-        .map<ScheduleBaselineTask>((task) => ({
-          baseline_task_uid: uuidv4(),
-          baseline_id: baseline.baseline_id,
-          task_uid: task.task_uid,
-          display_id: task.display_id,
-          task_name: task.name,
-          baseline_start: task.start_at,
-          baseline_finish: task.finish_at,
-          baseline_duration_minutes: task.duration_minutes,
-        }));
-
-      data.baselines.push(baseline);
-      data.baselineTasks = data.baselineTasks
-        .filter((entry) => entry.baseline_id !== baseline.baseline_id)
-        .concat(tasks);
-
-      return { baseline, tasks };
     });
   },
 
   async updateS3Key(baselineId: string, s3Key: string): Promise<void> {
-    await mutateData(async (data) => {
-      const baseline = data.baselines.find((entry) => entry.baseline_id === baselineId);
-      if (baseline) {
-        baseline.s3_key = s3Key;
-      }
-    });
+    await queryDb(
+      `
+        UPDATE schedule_baselines
+        SET s3_key = $2
+        WHERE baseline_id = $1
+      `,
+      [baselineId, s3Key]
+    );
   },
 };

@@ -1,36 +1,63 @@
-import { mutateData, nowIso, readData } from "@/hooks";
 import type { Dependency, DependencyCreate, DependencyUpdate } from "@/types";
-import { v4 as uuidv4 } from "uuid";
+import { mapDependency, queryDb } from "./repo-db";
 
 export const dependenciesRepository = {
   async findBySchedule(scheduleId: string): Promise<Dependency[]> {
-    const data = await readData();
-    const activeTasks = new Set(
-      data.tasks.filter((task) => !task.archived_at).map((task) => task.task_uid)
+    const { rows } = await queryDb(
+      `
+        SELECT d.*
+        FROM dependencies d
+        INNER JOIN tasks pred
+          ON pred.task_uid = d.predecessor_task_uid
+         AND pred.archived_at IS NULL
+        INNER JOIN tasks succ
+          ON succ.task_uid = d.successor_task_uid
+         AND succ.archived_at IS NULL
+        WHERE d.schedule_id = $1
+        ORDER BY d.created_at ASC
+      `,
+      [scheduleId]
     );
-    return data.dependencies
-      .filter(
-        (dep) =>
-          dep.schedule_id === scheduleId &&
-          activeTasks.has(dep.predecessor_task_uid) &&
-          activeTasks.has(dep.successor_task_uid)
-      )
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    return rows.map(mapDependency);
   },
 
   async findById(depId: string): Promise<Dependency | null> {
-    const data = await readData();
-    return data.dependencies.find((dep) => dep.id === depId) ?? null;
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM dependencies
+        WHERE id = $1
+        LIMIT 1
+      `,
+      [depId]
+    );
+    return rows[0] ? mapDependency(rows[0]) : null;
   },
 
   async findPredecessors(taskUid: string): Promise<Dependency[]> {
-    const data = await readData();
-    return data.dependencies.filter((dep) => dep.successor_task_uid === taskUid);
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM dependencies
+        WHERE successor_task_uid = $1
+        ORDER BY created_at ASC
+      `,
+      [taskUid]
+    );
+    return rows.map(mapDependency);
   },
 
   async findSuccessors(taskUid: string): Promise<Dependency[]> {
-    const data = await readData();
-    return data.dependencies.filter((dep) => dep.predecessor_task_uid === taskUid);
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM dependencies
+        WHERE predecessor_task_uid = $1
+        ORDER BY created_at ASC
+      `,
+      [taskUid]
+    );
+    return rows.map(mapDependency);
   },
 
   async create(
@@ -39,78 +66,107 @@ export const dependenciesRepository = {
     projectId: string,
     input: DependencyCreate
   ): Promise<Dependency> {
-    return mutateData(async (data) => {
-      const now = nowIso();
-      const dependency: Dependency = {
-        id: uuidv4(),
-        schedule_id: scheduleId,
-        tenant_id: tenantId,
-        project_id: projectId,
-        predecessor_task_uid: input.predecessor_task_uid,
-        successor_task_uid: input.successor_task_uid,
-        link_type: input.link_type ?? "FS",
-        lag_value: input.lag_value ?? 0,
-        lag_unit: input.lag_unit ?? "d",
-        is_driving: false,
-        created_at: now,
-        updated_at: now,
-      };
-      data.dependencies.push(dependency);
-      return dependency;
-    });
+    const { rows } = await queryDb(
+      `
+        INSERT INTO dependencies (
+          schedule_id, tenant_id, project_id, predecessor_task_uid,
+          successor_task_uid, link_type, lag_value, lag_unit, is_driving
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)
+        RETURNING *
+      `,
+      [
+        scheduleId,
+        tenantId,
+        projectId,
+        input.predecessor_task_uid,
+        input.successor_task_uid,
+        input.link_type ?? "FS",
+        input.lag_value ?? 0,
+        input.lag_unit ?? "d",
+      ]
+    );
+    return mapDependency(rows[0]);
   },
 
   async update(depId: string, patch: DependencyUpdate): Promise<Dependency | null> {
-    return mutateData(async (data) => {
-      const dep = data.dependencies.find((entry) => entry.id === depId);
-      if (!dep) return null;
-      if (patch.link_type !== undefined) dep.link_type = patch.link_type;
-      if (patch.lag_value !== undefined) dep.lag_value = patch.lag_value;
-      if (patch.lag_unit !== undefined) dep.lag_unit = patch.lag_unit;
-      dep.updated_at = nowIso();
-      return dep;
-    });
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    if (patch.link_type !== undefined) {
+      fields.push(`link_type = $${fields.length + 1}`);
+      values.push(patch.link_type);
+    }
+    if (patch.lag_value !== undefined) {
+      fields.push(`lag_value = $${fields.length + 1}`);
+      values.push(patch.lag_value);
+    }
+    if (patch.lag_unit !== undefined) {
+      fields.push(`lag_unit = $${fields.length + 1}`);
+      values.push(patch.lag_unit);
+    }
+    if (fields.length === 0) {
+      return this.findById(depId);
+    }
+    const { rows } = await queryDb(
+      `
+        UPDATE dependencies
+        SET ${fields.join(", ")}
+        WHERE id = $${fields.length + 1}
+        RETURNING *
+      `,
+      [...values, depId]
+    );
+    return rows[0] ? mapDependency(rows[0]) : null;
   },
 
   async delete(depId: string): Promise<boolean> {
-    return mutateData(async (data) => {
-      const index = data.dependencies.findIndex((entry) => entry.id === depId);
-      if (index < 0) return false;
-      data.dependencies.splice(index, 1);
-      return true;
-    });
+    const { rowCount } = await queryDb(
+      `
+        DELETE FROM dependencies
+        WHERE id = $1
+      `,
+      [depId]
+    );
+    return Boolean(rowCount);
   },
 
   async deleteByTask(taskUid: string): Promise<number> {
-    return mutateData(async (data) => {
-      const before = data.dependencies.length;
-      data.dependencies = data.dependencies.filter(
-        (dep) => dep.predecessor_task_uid !== taskUid && dep.successor_task_uid !== taskUid
-      );
-      return before - data.dependencies.length;
-    });
+    const { rowCount } = await queryDb(
+      `
+        DELETE FROM dependencies
+        WHERE predecessor_task_uid = $1
+           OR successor_task_uid = $1
+      `,
+      [taskUid]
+    );
+    return rowCount ?? 0;
   },
 
   async deleteByTasks(taskUids: string[]): Promise<number> {
-    const set = new Set(taskUids);
-    return mutateData(async (data) => {
-      const before = data.dependencies.length;
-      data.dependencies = data.dependencies.filter(
-        (dep) => !set.has(dep.predecessor_task_uid) && !set.has(dep.successor_task_uid)
-      );
-      return before - data.dependencies.length;
-    });
+    if (taskUids.length === 0) return 0;
+    const { rowCount } = await queryDb(
+      `
+        DELETE FROM dependencies
+        WHERE predecessor_task_uid = ANY($1::uuid[])
+           OR successor_task_uid = ANY($1::uuid[])
+      `,
+      [taskUids]
+    );
+    return rowCount ?? 0;
   },
 
   async bulkUpdateDriving(updates: { id: string; is_driving: boolean }[]): Promise<void> {
-    await mutateData(async (data) => {
-      const updateMap = new Map(updates.map((update) => [update.id, update.is_driving]));
-      for (const dep of data.dependencies) {
-        if (updateMap.has(dep.id)) {
-          dep.is_driving = Boolean(updateMap.get(dep.id));
-          dep.updated_at = nowIso();
-        }
-      }
-    });
+    if (updates.length === 0) return;
+    await queryDb(
+      `
+        UPDATE dependencies AS d
+        SET is_driving = patch.is_driving
+        FROM jsonb_to_recordset($1::jsonb) AS patch(
+          id uuid,
+          is_driving boolean
+        )
+        WHERE d.id = patch.id
+      `,
+      [JSON.stringify(updates)]
+    );
   },
 };

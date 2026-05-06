@@ -581,7 +581,7 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
       calendarsById,
       input.showCriticalPath ?? false
     );
-    drawFooter(doc, contentLeft, contentRight, contentBottom - FOOTER_HEIGHT, displayPage, totalPages);
+    drawFooter(doc, contentLeft, contentRight, contentBottom - FOOTER_HEIGHT, displayPage, totalPages, timelineTitle);
   }
 
   // ── Page 1…N: Overview (all tasks, full timeline) ─────────────
@@ -745,7 +745,8 @@ function drawFooter(
   right: number,
   top: number,
   page: number,
-  total: number
+  total: number,
+  timelineTitle: string
 ) {
   doc
     .strokeColor(COLOR.borderStrong)
@@ -755,12 +756,13 @@ function drawFooter(
     .stroke();
   doc
     .font("Helvetica")
-    .fontSize(7)
+    .fontSize(7.5)
     .fillColor(COLOR.textMuted)
-    .text(`Structum Scheduling   ·   Page ${page} / ${total}`, left, top + 4, {
-      width: right - left,
-      align: "right",
-    });
+    .text(
+      `Structum Scheduling  ·  ${timelineTitle} VIEW  ·  Page ${page} / ${total}`,
+      left, top + 4,
+      { width: right - left, align: "right" }
+    );
 }
 
 function drawTableHeader(
@@ -1057,19 +1059,20 @@ function drawRows(
     // teal — same rule the live Gantt follows.
     const isCritical = showCriticalPath && task.is_critical;
 
-    // Row background. We always paint a base — even non-alt rows —
-    // so the row sits on top of the page background instead of letting
-    // weekend shading bleed through into the task table.
-    doc
-      .rect(tableLeft, rowTop, ganttRight - tableLeft, rowH)
-      .fill(isAlt ? COLOR.rowAlt : COLOR.rowBg);
-    // The Gantt portion of the row should remain transparent over the
-    // page background so weekend/holiday columns show through. Repaint
-    // just the table rect with the row stripe so only the LEFT pane
-    // gets the solid backing.
-    doc
-      .rect(tableLeft, rowTop, TABLE_WIDTH, rowH)
-      .fill(isAlt ? COLOR.rowAlt : COLOR.rowBg);
+    // Table column: solid row stripe so the text pane has a clean background.
+    // Gantt area is intentionally left transparent so the weekend/holiday
+    // shading drawn by drawTimescaleAndShading shows through cleanly.
+    doc.rect(tableLeft, rowTop, TABLE_WIDTH, rowH).fill(isAlt ? COLOR.rowAlt : COLOR.rowBg);
+    // Subtle alternating tint in Gantt area — does NOT cover shading,
+    // just blends a very faint layer for readability on non-weekend rows.
+    if (isAlt) {
+      doc.save();
+      doc.opacity(0.18).rect(ganttLeft, rowTop, ganttRight - ganttLeft, rowH).fill(COLOR.rowAlt);
+      doc.restore();
+    }
+    // Bottom border across the full row width (thin separator between rows).
+    doc.strokeColor(COLOR.border).lineWidth(0.2)
+      .moveTo(tableLeft, rowTop + rowH).lineTo(ganttRight, rowTop + rowH).stroke();
 
     // ── Table cells ──
     let cx = tableLeft;
@@ -1126,10 +1129,15 @@ function drawRows(
       .stroke();
 
     // ── Gantt bar / milestone / summary ──
-    if (!task.start_at && !task.finish_at) continue;
+    // Clip each row's Gantt drawing to its own row rect so labels and bars
+    // from one row can never bleed into adjacent rows (prevents garbled text).
+    doc.save();
+    doc.rect(ganttLeft, rowTop, ganttRight - ganttLeft, rowH).clip();
+
+    if (!task.start_at && !task.finish_at) { doc.restore(); continue; }
     const sd = task.start_at ? new Date(task.start_at) : null;
     const fd = task.finish_at ? new Date(task.finish_at) : sd;
-    if (!sd && !fd) continue;
+    if (!sd && !fd) { doc.restore(); continue; }
     const start = sd ?? fd!;
     const finish = fd ?? sd!;
     const x0 = ganttLeft + dayOffset(start, range.refStart) * range.pxPerDay;
@@ -1227,7 +1235,7 @@ function drawRows(
         doc
           .font("Helvetica-Bold")
           .fontSize(8.5)
-          .fillColor("#FFFFFF")
+          .fillColor(COLOR.barLabel)
           .text(task.name, labelAnchorLeft + 6, barTextY, {
             width: labelInsideWidth,
             align: "left",
@@ -1268,7 +1276,7 @@ function drawRows(
           doc
             .font("Helvetica-Bold")
             .fontSize(8.3)
-            .fillColor("#FFFFFF")
+            .fillColor(COLOR.barLabel)
             .text(attachedLabel, labelBoxX + 6, barTextY, {
               width: labelBoxWidth - 12,
               align: "left",
@@ -1277,8 +1285,12 @@ function drawRows(
         }
       }
     }
+
+    // End of per-row Gantt clip context
+    doc.restore();
   }
 
+  // End of outer save() at the top of drawRows
   doc.restore();
 }
 
@@ -1351,9 +1363,11 @@ function drawDependencyArrows(
     // thin and semi-transparent: they hint at sequence without dominating.
     const isCritPath =
       showCriticalPath && pred.task.is_critical && succ.task.is_critical;
-    const stroke = isCritPath ? COLOR.critical : isDriving ? "#5F9194" : "#7DA7AA";
-    const lineW  = isCritPath || isDriving ? 1.5 : 1.25;
-    const arrowOpacity = 1;
+    // Bars carry the critical-path red — arrows are always muted gray so they
+    // don't compete with bar readability. Visible enough to trace connections.
+    const stroke = isDriving ? "#8AAAC8" : "#6A8098";
+    const lineW  = isDriving ? 0.8 : 0.65;
+    const arrowOpacity = isDriving ? 0.72 : 0.58;
 
     doc
       .strokeColor(stroke)

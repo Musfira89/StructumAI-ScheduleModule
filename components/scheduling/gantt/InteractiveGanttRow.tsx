@@ -325,16 +325,17 @@ function InteractiveGanttRowInner({
 
   let barLeft = dateToX(startDate, dateRange.refStart, pxPerDay);
   let barWidth = Math.max(dateToX(finishDate, dateRange.refStart, pxPerDay) - barLeft, 2);
+  // For move-mode drag we keep barLeft at its original value and apply
+  // the offset via CSS transform instead. transform is GPU-composited —
+  // it skips layout, so the bar tracks the cursor with zero lag.
+  let dragTranslateX = 0;
 
-  // Apply drag preview offset
   if (dragState && dragState.taskUid === task.task_uid) {
     if (dragState.mode === "move") {
-      barLeft = dragState.origLeft + dragState.deltaX;
+      dragTranslateX = dragState.deltaX;        // applied as transform below
     } else if (dragState.mode === "resize-left") {
-      const newLeft = dragState.origLeft + dragState.deltaX;
-      const newWidth = dragState.origWidth - dragState.deltaX;
-      barLeft = newLeft;
-      barWidth = Math.max(newWidth, pxPerDay * 0.5);
+      barLeft  = dragState.origLeft + dragState.deltaX;
+      barWidth = Math.max(dragState.origWidth - dragState.deltaX, pxPerDay * 0.5);
     } else if (dragState.mode === "resize-right") {
       barWidth = Math.max(dragState.origWidth + dragState.deltaX, pxPerDay * 0.5);
     }
@@ -584,7 +585,9 @@ function InteractiveGanttRowInner({
         top: BAR_TOP_OFFSET,
         width: barWidth,
         height: BAR_HEIGHT,
-        willChange: isDragging ? "transform,left,width" : "auto",
+        // Move drag: GPU-composited transform → zero layout cost, silky smooth
+        transform: dragTranslateX !== 0 ? `translateX(${dragTranslateX}px)` : undefined,
+        willChange: isDragging ? "transform" : "auto",
       }}
       onMouseDown={handleMouseDown}
       onMouseEnter={() => setHovered(true)}

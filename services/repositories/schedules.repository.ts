@@ -1,23 +1,34 @@
-import { mutateData, nowIso, readData } from "@/hooks";
 import type { Schedule, ScheduleCreate, ScheduleUpdate } from "@/types";
-import { v4 as uuidv4 } from "uuid";
+import { mapSchedule, queryDb } from "./repo-db";
 
 export const schedulesRepository = {
   async findByProject(tenantId: string, projectId: string): Promise<Schedule[]> {
-    const data = await readData();
-    return data.schedules
-      .filter(
-        (schedule) =>
-          schedule.tenant_id === tenantId &&
-          schedule.project_id === projectId &&
-          !schedule.archived_at
-      )
-      .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM schedules
+        WHERE tenant_id = $1
+          AND project_id = $2
+          AND archived_at IS NULL
+        ORDER BY created_at ASC
+      `,
+      [tenantId, projectId]
+    );
+    return rows.map(mapSchedule);
   },
 
   async findById(scheduleId: string): Promise<Schedule | null> {
-    const data = await readData();
-    return data.schedules.find((schedule) => schedule.id === scheduleId && !schedule.archived_at) ?? null;
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM schedules
+        WHERE id = $1
+          AND archived_at IS NULL
+        LIMIT 1
+      `,
+      [scheduleId]
+    );
+    return rows[0] ? mapSchedule(rows[0]) : null;
   },
 
   async findByProjectAndId(
@@ -25,115 +36,120 @@ export const schedulesRepository = {
     projectId: string,
     scheduleId: string
   ): Promise<Schedule | null> {
-    const data = await readData();
-    const found = data.schedules.find(
-      (schedule) =>
-        schedule.id === scheduleId &&
-        schedule.tenant_id === tenantId &&
-        schedule.project_id === projectId &&
-        !schedule.archived_at
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM schedules
+        WHERE id = $1
+          AND tenant_id = $2
+          AND project_id = $3
+          AND archived_at IS NULL
+        LIMIT 1
+      `,
+      [scheduleId, tenantId, projectId]
     );
-    if (!found) {
-      // Diagnostic: if a lookup misses, log exactly which dimension
-      // failed to match. This turns "schedule 404" into something a
-      // developer can debug from production logs alone instead of
-      // having to reproduce it.
-      const candidate = data.schedules.find((s) => s.id === scheduleId);
-      if (!candidate) {
-        console.warn(
-          `[schedules] not found: id=${scheduleId} (no schedule with this id in store)`
-        );
-      } else {
-        const reasons: string[] = [];
-        if (candidate.tenant_id !== tenantId) {
-          reasons.push(`tenant_id mismatch (have=${candidate.tenant_id}, want=${tenantId})`);
-        }
-        if (candidate.project_id !== projectId) {
-          reasons.push(`project_id mismatch (have=${candidate.project_id}, want=${projectId})`);
-        }
-        if (candidate.archived_at) {
-          reasons.push(`archived at ${candidate.archived_at}`);
-        }
-        console.warn(
-          `[schedules] not found: id=${scheduleId} → ${reasons.join("; ") || "unknown reason"}`
-        );
-      }
-      return null;
-    }
-    return found;
+    return rows[0] ? mapSchedule(rows[0]) : null;
   },
 
   async create(tenantId: string, projectId: string, input: ScheduleCreate): Promise<Schedule> {
-    return mutateData(async (data) => {
-      const now = nowIso();
-      const schedule: Schedule = {
-        id: uuidv4(),
-        tenant_id: tenantId,
-        project_id: projectId,
-        name: input.name.trim() || "New Schedule",
-        project_start_date: input.project_start_date,
-        timezone: input.timezone ?? "UTC",
-        default_calendar_id: input.default_calendar_id ?? null,
-        critical_threshold: 0,
-        view_state: { hidden_builtin_views: [] },
-        archived_at: null,
-        created_at: now,
-        updated_at: now,
-      };
-      data.schedules.push(schedule);
-      return schedule;
-    });
+    const { rows } = await queryDb(
+      `
+        INSERT INTO schedules (
+          tenant_id, project_id, name, project_start_date, timezone,
+          default_calendar_id, critical_threshold, view_state
+        ) VALUES ($1, $2, $3, $4::date, $5, $6, 0, $7::jsonb)
+        RETURNING *
+      `,
+      [
+        tenantId,
+        projectId,
+        input.name.trim() || "New Schedule",
+        input.project_start_date,
+        input.timezone ?? "UTC",
+        input.default_calendar_id ?? null,
+        JSON.stringify({ hidden_builtin_views: [] }),
+      ]
+    );
+    return mapSchedule(rows[0]);
   },
 
   async update(scheduleId: string, patch: ScheduleUpdate): Promise<Schedule | null> {
-    return mutateData(async (data) => {
-      const schedule = data.schedules.find((entry) => entry.id === scheduleId && !entry.archived_at);
-      if (!schedule) return null;
-      if (patch.name !== undefined) schedule.name = patch.name;
-      if (patch.project_start_date !== undefined) schedule.project_start_date = patch.project_start_date;
-      if (patch.timezone !== undefined) schedule.timezone = patch.timezone;
-      if (patch.default_calendar_id !== undefined) schedule.default_calendar_id = patch.default_calendar_id ?? null;
-      if (patch.critical_threshold !== undefined) schedule.critical_threshold = patch.critical_threshold;
-      if (patch.view_state !== undefined) schedule.view_state = patch.view_state ?? {};
-      schedule.updated_at = nowIso();
-      return schedule;
-    });
+    const fields: string[] = [];
+    const values: unknown[] = [];
+
+    if (patch.name !== undefined) {
+      fields.push(`name = $${fields.length + 1}`);
+      values.push(patch.name);
+    }
+    if (patch.project_start_date !== undefined) {
+      fields.push(`project_start_date = $${fields.length + 1}::date`);
+      values.push(patch.project_start_date);
+    }
+    if (patch.timezone !== undefined) {
+      fields.push(`timezone = $${fields.length + 1}`);
+      values.push(patch.timezone);
+    }
+    if (patch.default_calendar_id !== undefined) {
+      fields.push(`default_calendar_id = $${fields.length + 1}`);
+      values.push(patch.default_calendar_id ?? null);
+    }
+    if (patch.critical_threshold !== undefined) {
+      fields.push(`critical_threshold = $${fields.length + 1}`);
+      values.push(patch.critical_threshold);
+    }
+    if (patch.view_state !== undefined) {
+      fields.push(`view_state = $${fields.length + 1}::jsonb`);
+      values.push(JSON.stringify(patch.view_state ?? {}));
+    }
+
+    if (fields.length === 0) {
+      return this.findById(scheduleId);
+    }
+
+    const { rows } = await queryDb(
+      `
+        UPDATE schedules
+        SET ${fields.join(", ")}
+        WHERE id = $${fields.length + 1}
+          AND archived_at IS NULL
+        RETURNING *
+      `,
+      [...values, scheduleId]
+    );
+    return rows[0] ? mapSchedule(rows[0]) : null;
   },
 
   async archive(scheduleId: string): Promise<boolean> {
-    return mutateData(async (data) => {
-      const schedule = data.schedules.find((entry) => entry.id === scheduleId && !entry.archived_at);
-      if (!schedule) return false;
-      schedule.archived_at = nowIso();
-      schedule.updated_at = schedule.archived_at;
-      return true;
-    });
+    const { rowCount } = await queryDb(
+      `
+        UPDATE schedules
+        SET archived_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+          AND archived_at IS NULL
+      `,
+      [scheduleId]
+    );
+    return Boolean(rowCount);
   },
 
   async archiveByProject(
     tenantId: string,
     projectId: string
   ): Promise<{ deleted_count: number; deleted_ids: string[] }> {
-    return mutateData(async (data) => {
-      const deletedAt = nowIso();
-      const deletedIds: string[] = [];
-
-      for (const schedule of data.schedules) {
-        if (
-          schedule.tenant_id === tenantId &&
-          schedule.project_id === projectId &&
-          !schedule.archived_at
-        ) {
-          schedule.archived_at = deletedAt;
-          schedule.updated_at = deletedAt;
-          deletedIds.push(schedule.id);
-        }
-      }
-
-      return {
-        deleted_count: deletedIds.length,
-        deleted_ids: deletedIds,
-      };
-    });
+    const { rows } = await queryDb<{ id: string }>(
+      `
+        UPDATE schedules
+        SET archived_at = CURRENT_TIMESTAMP
+        WHERE tenant_id = $1
+          AND project_id = $2
+          AND archived_at IS NULL
+        RETURNING id
+      `,
+      [tenantId, projectId]
+    );
+    return {
+      deleted_count: rows.length,
+      deleted_ids: rows.map((row) => row.id),
+    };
   },
 };
