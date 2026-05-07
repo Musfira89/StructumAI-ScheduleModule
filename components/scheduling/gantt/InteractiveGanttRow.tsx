@@ -311,6 +311,14 @@ function InteractiveGanttRowInner({
     isCritical ? "⚠ Critical Path" : null,
   ].filter(Boolean).join("\n");
 
+  const barSegments = buildBarSegments(
+    startDate,
+    finishDate,
+    pxPerDay,
+    calendarData,
+    task
+  );
+
   // ══════════════════════════════════════════════════════════
   // MILESTONE — Diamond shape
   // ══════════════════════════════════════════════════════════
@@ -434,21 +442,43 @@ function InteractiveGanttRowInner({
           </LabelPill>
         </div>
 
-        {/* Main horizontal bar — thin, solid colour */}
-        <div
-          className="absolute left-0 right-0"
-          style={{
-            top: sy,
-            height: SUMMARY_BAR_HEIGHT,
-            background: solidColor,
-            borderRadius: 1,
-            opacity: hovered || isSelected ? 1 : 0.9,
-            boxShadow: isSelected
-              ? `0 0 0 2px rgba(45,189,182,0.35)`
-              : "none",
-            transition: "opacity 0.15s ease, box-shadow 0.15s ease",
-          }}
-        />
+        {/* Main horizontal bar — segmented across non-working days */}
+        {barSegments.map((seg, idx) =>
+          seg.isWorking ? (
+            <div
+              key={`summary-working-${idx}`}
+              className="absolute"
+              style={{
+                left: seg.relX,
+                top: sy,
+                width: Math.max(seg.w, 1.5),
+                height: SUMMARY_BAR_HEIGHT,
+                background: solidColor,
+                borderRadius: 1,
+                opacity: hovered || isSelected ? 1 : 0.9,
+                boxShadow:
+                  isSelected && idx === 0
+                    ? `0 0 0 2px rgba(45,189,182,0.35)`
+                    : "none",
+                transition: "opacity 0.15s ease, box-shadow 0.15s ease",
+              }}
+            />
+          ) : (
+            <div
+              key={`summary-gap-${idx}`}
+              className="absolute pointer-events-none"
+              style={{
+                left: seg.relX,
+                top: sy + 1,
+                width: Math.max(seg.w, 1),
+                height: 1.5,
+                background: solidColor,
+                opacity: 0.5,
+                borderRadius: 1,
+              }}
+            />
+          )
+        )}
 
         {/* Progress fill inside summary bar */}
         {progressWidth > 0 && (
@@ -513,18 +543,6 @@ function InteractiveGanttRowInner({
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
   const labelText = task.name;
-
-  // Break the rendered bar across non-working time so weekends / holidays
-  // read the same way the client expects in the live gantt and printable
-  // report: work segments stay solid, non-working spans become a thin
-  // connector line instead of a filled block.
-  const barSegments = buildBarSegments(
-    startDate,
-    finishDate,
-    pxPerDay,
-    calendarData,
-    task
-  );
 
   // Determine the fill color (resolved once, used across segments)
   const fillColor = hovered && !isDragging ? barHoverColor : barColor;

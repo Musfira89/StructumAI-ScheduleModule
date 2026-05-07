@@ -6,6 +6,8 @@ import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { computeWbs, formatGridDate } from "@/lib/grid-helpers";
 import {
+  computeDateRange,
+  generateNonWorkingColumns,
   type GanttDateRange,
   ZOOM_CONFIGS,
 } from "@/lib/gantt/timescale";
@@ -23,6 +25,7 @@ const REPORT_BAR_TOP_OFFSET = 6;
 
 // Minimum table column width used in print CSS (matches tableWidth lower bound)
 const PRINT_TABLE_WIDTH = 292;
+const EMBEDDED_REPORT_SHEET_WIDTH = 1560;
 
 type SearchParamsRecord = Record<string, string | string[] | undefined>;
 
@@ -118,69 +121,11 @@ function computeOverviewRange(
   ganttWidth: number,
   timescale: TimescaleLevel
 ): ComputedRange {
-  let min = new Date(scheduleStart);
-  let max = new Date(scheduleStart);
-
-  for (const task of tasks) {
-    if (task.start_at) {
-      const start = new Date(task.start_at);
-      if (start < min) min = start;
-      if (start > max) max = start;
-    }
-    if (task.finish_at) {
-      const finish = new Date(task.finish_at);
-      if (finish > max) max = finish;
-    }
-  }
-
-  if (timescale === "month" || timescale === "quarter") {
-    const refStart = new Date(min);
-    if (timescale === "quarter") {
-      const quarterStartMonth = Math.floor(refStart.getMonth() / 3) * 3;
-      refStart.setMonth(quarterStartMonth, 1);
-    } else {
-      refStart.setDate(1);
-    }
-    refStart.setHours(0, 0, 0, 0);
-
-    const refEnd = new Date(max.getFullYear(), 11, 31, 23, 59, 59, 999);
-    const totalDays = Math.max(1, Math.ceil((refEnd.getTime() - refStart.getTime()) / DAY_MS));
-    const pxPerDay = ganttWidth / totalDays;
-    const totalWidth = Math.ceil(totalDays * pxPerDay);
-
-    return {
-      pxPerDay,
-      dateRange: { refStart, refEnd, totalWidth },
-    };
-  }
-
-  let leadInDays = 1;
-  let trailingDays = 5;
-  let minRangeDays = 14;
-
-  if (timescale === "week") {
-    trailingDays = 7;
-    minRangeDays = 28;
-  }
-
-  const refStart = new Date(min);
-  refStart.setDate(refStart.getDate() - leadInDays);
-  refStart.setHours(0, 0, 0, 0);
-
-  const refEnd = new Date(max);
-  refEnd.setDate(refEnd.getDate() + trailingDays);
-  refEnd.setHours(23, 59, 59, 999);
-
-  const totalDays = Math.max(
-    minRangeDays,
-    Math.ceil((refEnd.getTime() - refStart.getTime()) / DAY_MS)
-  );
-  const pxPerDay = ganttWidth / totalDays;
-  const totalWidth = Math.ceil(totalDays * pxPerDay);
-
+  const pxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
+  const dateRange = computeDateRange(new Date(scheduleStart), tasks, pxPerDay);
   return {
     pxPerDay,
-    dateRange: { refStart, refEnd, totalWidth },
+    dateRange,
   };
 }
 
@@ -395,7 +340,8 @@ export function ScheduleReportView({
   scheduleId,
   searchParams,
 }: ScheduleReportViewProps) {
-  const bootstrapQuery = useScheduleBootstrap(projectId, scheduleId);
+  const refreshToken = getStringParam(searchParams._ts);
+  const bootstrapQuery = useScheduleBootstrap(projectId, scheduleId, refreshToken);
   const hydrated = useHydrated();
   // Default to A3-landscape-width so the gantt fills the print page on first render
   const [viewportWidth, setViewportWidth] = useState(1600);
@@ -406,6 +352,10 @@ export function ScheduleReportView({
   const scopeLabel = getStringParam(searchParams.scope_label) || "Current view";
   const detailPages = parseBoolParam(searchParams.detail_pages);
   const showCriticalPath = parseBoolParam(searchParams.show_critical_path);
+  const previewPages = Math.max(
+    0,
+    Number.parseInt(getStringParam(searchParams.preview_pages) || "0", 10) || 0
+  );
   const taskUids = useMemo(() => parseTaskUids(searchParams.task_uids), [searchParams.task_uids]);
   const autoPrint = parseBoolParam(searchParams.autoprint);
   const generatedAt = getStringParam(searchParams.generated_at);
@@ -478,9 +428,10 @@ export function ScheduleReportView({
     [calendars, calendarsById, schedule?.default_calendar_id]
   );
   const sheetWidth = useMemo(() => {
-    const horizontalPadding = embedded ? 0 : 40;
-    // Allow up to 1800px so the gantt fills A3 landscape (≈1550px content)
-    return Math.max(960, Math.min(1800, viewportWidth - horizontalPadding));
+    if (embedded) return EMBEDDED_REPORT_SHEET_WIDTH;
+    const horizontalPadding = 40;
+    // Stable near-A3 landscape canvas without tying print output to the user's screen.
+    return Math.max(1200, Math.min(1600, viewportWidth - horizontalPadding));
   }, [embedded, viewportWidth]);
   const tableWidth = useMemo(
     () => Math.max(292, Math.min(344, Math.round(sheetWidth * 0.235))),
@@ -593,7 +544,7 @@ export function ScheduleReportView({
         padding: embedded ? "0" : "20px 20px 36px",
       }}
     >
-      {pages.map((page) => {
+      {pages.map((page, pageIndex) => {
         const rowIndexMap = buildRowIndexMap(page.rows);
         const totalHeight = page.rows.length * REPORT_ROW_HEIGHT;
         const reportCanvasWidth = Math.max(page.dateRange.totalWidth, ganttWidth) + 2;
@@ -601,10 +552,16 @@ export function ScheduleReportView({
           ...page.dateRange,
           totalWidth: reportCanvasWidth,
         };
+        const nonWorkingColumns = generateNonWorkingColumns(
+          page.dateRange,
+          page.pxPerDay,
+          defaultCalendar
+        );
         return (
           <section
             key={page.key}
             className="schedule-report-sheet"
+            data-preview-hidden={embedded && previewPages > 0 && pageIndex >= previewPages ? "true" : "false"}
             style={{
               width: sheetWidth,
               margin: embedded ? "0" : "0 auto 22px",
@@ -819,6 +776,41 @@ export function ScheduleReportView({
                       so they composite on top of zebra stripes and summary rows).
                       Opacity is intentionally higher than on-screen so the shading
                       reads clearly even over alternating row colours. ── */}
+                  {nonWorkingColumns.map((col, index) => (
+                    <div
+                      key={`${page.key}-nw-${index}`}
+                      style={{
+                        position: "absolute",
+                        left: col.x,
+                        top: 0,
+                        width: col.width,
+                        height: totalHeight,
+                        background:
+                          col.reason === "holiday" || col.reason === "exception"
+                            ? "repeating-linear-gradient(180deg, rgba(248,113,113,0.12) 0px, rgba(248,113,113,0.12) 36px, rgba(248,113,113,0.06) 36px, rgba(248,113,113,0.06) 72px)"
+                            : "repeating-linear-gradient(180deg, var(--gantt-nonworking-a) 0px, var(--gantt-nonworking-a) 36px, var(--gantt-nonworking-b) 36px, var(--gantt-nonworking-b) 72px)",
+                        pointerEvents: "none",
+                        zIndex: 1,
+                      }}
+                    />
+                  ))}
+
+                  {page.rows.map((_, index) => (
+                    <div
+                      key={`${page.key}-hline-${index}`}
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: (index + 1) * REPORT_ROW_HEIGHT - 1,
+                        height: 1,
+                        background: "var(--sched-grid-line-soft)",
+                        pointerEvents: "none",
+                        zIndex: 1,
+                      }}
+                    />
+                  ))}
+
                   {/* Dependency lines */}
                   <div style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}>
                     <DependencyOverlay
@@ -886,6 +878,12 @@ export function ScheduleReportView({
           margin: 10mm;
         }
 
+        @media screen {
+          .schedule-report-sheet[data-preview-hidden="true"] {
+            display: none !important;
+          }
+        }
+
         /* Force all background colours / images to print */
         *,
         .schedule-report-root,
@@ -913,38 +911,25 @@ export function ScheduleReportView({
             min-height: 0 !important;
           }
 
-          /* ── Each page sheet fills the full print page ── */
+          /* ── Each page sheet prints as a self-contained page block ── */
           .schedule-report-sheet {
             width: 100% !important;
-            /* Fill the whole page so no background bleed-through */
-            min-height: 100vh !important;
+            min-height: 0 !important;
             margin: 0 !important;
             padding: 10px !important;
             border-radius: 0 !important;
             box-shadow: none !important;
             border: 0 !important;
-            /* Flex column so the grid can grow to fill remaining space */
-            display: flex !important;
-            flex-direction: column !important;
+            display: block !important;
             /* Match page bg so empty area below content is seamless */
             background: ${
               theme === "light" ? "#FFFFFF" : "#1E1E22"
             } !important;
-            /* Each sheet starts on a fresh print page */
             break-before: page;
             page-break-before: always;
-          }
-
-          /* Grid grows to fill the section (fills white space) */
-          .schedule-report-grid {
-            flex: 1 !important;
-            min-height: 0 !important;
-          }
-
-          /* Table + gantt sides fill the full grid height */
-          .schedule-report-table-side,
-          .schedule-report-gantt-side {
-            min-height: 100% !important;
+            break-inside: avoid;
+            page-break-inside: avoid;
+            overflow: visible !important;
           }
 
           /* First sheet does NOT force a blank first page */
@@ -971,12 +956,21 @@ export function ScheduleReportView({
               theme === "light" ? "#E2E8F0" : "#353539"
             } !important;
             border-radius: 0 !important;
+            min-height: 0 !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
 
           /* ── Gantt header/body stretch to fill available width ── */
           .scheduler-gantt-header,
           .scheduler-gantt-body {
             width: 100% !important;
+            overflow: visible !important;
+          }
+
+          .schedule-report-table-side,
+          .schedule-report-gantt-side {
+            overflow: visible !important;
           }
         }
       `}</style>

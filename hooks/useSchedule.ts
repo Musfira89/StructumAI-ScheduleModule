@@ -104,11 +104,15 @@ export function useSchedule(projectId: string, scheduleId: string) {
   return query;
 }
 
-export function useScheduleBootstrap(projectId: string, scheduleId: string) {
+export function useScheduleBootstrap(
+  projectId: string,
+  scheduleId: string,
+  refreshToken?: string
+) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
-    queryKey: ["schedule-bootstrap", projectId, scheduleId],
+    queryKey: ["schedule-bootstrap", projectId, scheduleId, refreshToken ?? ""],
     queryFn: async () => {
       const payload = await fetchScheduleBootstrap(projectId, scheduleId);
       primeScheduleCaches(queryClient, projectId, scheduleId, payload);
