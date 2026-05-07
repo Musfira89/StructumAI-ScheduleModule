@@ -18,7 +18,6 @@ import type { Task } from "@/types";
 import { dateToX, type GanttDateRange } from "@/lib/gantt/timescale";
 import { formatDuration, formatGridDate } from "@/lib/grid-helpers";
 import {
-  getWorkingWindows,
   isWorkingDay,
   type CalendarData,
 } from "@/lib/scheduling/calendar-resolver";
@@ -182,88 +181,38 @@ function buildBarSegments(
   }
 
   const resolvedCalendar = resolveTaskCalendar(calendarData, task);
-  if (!resolvedCalendar) {
-    return [
-      {
-        relX: 0,
-        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * pxPerDay, 1),
-        isWorking: true,
-      },
-    ];
-  }
-
-  const workingIntervals: Array<{ start: number; end: number }> = [];
+  const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
   const cursor = new Date(startDate);
   cursor.setHours(0, 0, 0, 0);
   const endDay = new Date(finishDate);
   endDay.setHours(0, 0, 0, 0);
 
   while (cursor <= endDay) {
-    const windows = getWorkingWindows(cursor, resolvedCalendar);
-    for (const [winStart, winEnd] of windows) {
-      const [startHour, startMinute] = winStart.split(":").map(Number);
-      const [endHour, endMinute] = winEnd.split(":").map(Number);
-      const windowStart = new Date(cursor);
-      windowStart.setHours(startHour, startMinute, 0, 0);
-      const windowEnd = new Date(cursor);
-      windowEnd.setHours(endHour, endMinute, 0, 0);
+    const dayStart = cursor.getTime();
+    const dayEnd = dayStart + MS_PER_DAY;
+    const effectiveStart = Math.max(startMs, dayStart);
+    const effectiveEnd = Math.min(finishMs, dayEnd);
 
-      const effectiveStart = Math.max(startMs, windowStart.getTime());
-      const effectiveEnd = Math.min(finishMs, windowEnd.getTime());
-      if (effectiveEnd > effectiveStart) {
-        workingIntervals.push({ start: effectiveStart, end: effectiveEnd });
+    if (effectiveEnd > effectiveStart) {
+      const working = resolvedCalendar
+        ? isWorkingDay(cursor, resolvedCalendar)
+        : isDayWorking(cursor, null, task);
+      const relX = ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay;
+      const w = Math.max(((effectiveEnd - effectiveStart) / MS_PER_DAY) * pxPerDay, 0.75);
+      const last = segments[segments.length - 1];
+
+      if (last && last.isWorking === working) {
+        last.w = Math.max(relX + w - last.relX, last.w);
+      } else {
+        segments.push({
+          relX,
+          w,
+          isWorking: working,
+        });
       }
     }
+
     cursor.setDate(cursor.getDate() + 1);
-  }
-
-  if (workingIntervals.length === 0) {
-    return [
-      {
-        relX: 0,
-        w: Math.max(((finishMs - startMs) / MS_PER_DAY) * pxPerDay, 1),
-        isWorking: false,
-      },
-    ];
-  }
-
-  workingIntervals.sort((a, b) => a.start - b.start);
-
-  const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
-  let segmentCursor = startMs;
-
-  for (const interval of workingIntervals) {
-    if (interval.start > segmentCursor) {
-      segments.push({
-        relX: ((segmentCursor - startMs) / MS_PER_DAY) * pxPerDay,
-        w: Math.max(
-          ((interval.start - segmentCursor) / MS_PER_DAY) * pxPerDay,
-          0.75
-        ),
-        isWorking: false,
-      });
-    }
-
-    segments.push({
-      relX: ((interval.start - startMs) / MS_PER_DAY) * pxPerDay,
-      w: Math.max(
-        ((interval.end - interval.start) / MS_PER_DAY) * pxPerDay,
-        1
-      ),
-      isWorking: true,
-    });
-    segmentCursor = Math.max(segmentCursor, interval.end);
-  }
-
-  if (segmentCursor < finishMs) {
-    segments.push({
-      relX: ((segmentCursor - startMs) / MS_PER_DAY) * pxPerDay,
-      w: Math.max(
-        ((finishMs - segmentCursor) / MS_PER_DAY) * pxPerDay,
-        0.75
-      ),
-      isWorking: false,
-    });
   }
 
   return segments;
@@ -565,11 +514,17 @@ function InteractiveGanttRowInner({
 
   const labelText = task.name;
 
-  // Non-working day segmentation is disabled — bars render as solid continuous
-  // blocks (MS Project style). The task's start_at/finish_at already accounts
-  // for non-working days in the scheduling engine; fragmenting the bar adds
-  // visual noise without conveying additional information.
-  const barSegments = null;
+  // Break the rendered bar across non-working time so weekends / holidays
+  // read the same way the client expects in the live gantt and printable
+  // report: work segments stay solid, non-working spans become a thin
+  // connector line instead of a filled block.
+  const barSegments = buildBarSegments(
+    startDate,
+    finishDate,
+    pxPerDay,
+    calendarData,
+    task
+  );
 
   // Determine the fill color (resolved once, used across segments)
   const fillColor = hovered && !isDragging ? barHoverColor : barColor;
