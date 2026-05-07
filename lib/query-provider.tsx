@@ -86,7 +86,25 @@ function createClient() {
 
 export function QueryProvider({ children }: { children: React.ReactNode }) {
   const [client] = useState(createClient);
+  const [toastTheme, setToastTheme] = useState<"light" | "dark">("dark");
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const syncTheme = () => {
+      setToastTheme(root.getAttribute("data-theme") === "light" ? "light" : "dark");
+    };
+
+    syncTheme();
+
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
+    return () => observer.disconnect();
+  }, []);
 
   // Hydrate AFTER mount, never during the render pass. Hydrating
   // synchronously in `useState` (which we tried first) populates the
@@ -151,7 +169,7 @@ export function QueryProvider({ children }: { children: React.ReactNode }) {
       {children}
       <Toaster
         position="bottom-right"
-        theme="dark"
+        theme={toastTheme}
         toastOptions={{
           style: {
             background: "var(--bg-panel)",

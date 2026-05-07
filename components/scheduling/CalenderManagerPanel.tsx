@@ -298,13 +298,26 @@ export function CalendarManagerPanel({
             <div className="flex-1 overflow-y-auto overflow-x-hidden">
               <div className="space-y-4 p-4">
                 {editingNonDefaultScheduleCalendar && (
-                  <div className="rounded-lg border border-amber-400/20 bg-amber-500/8 px-3.5 py-3 text-[12px] leading-5 text-amber-100">
+                  <div
+                    className="rounded-lg px-3.5 py-3 text-[12px] leading-5"
+                    style={{
+                      border: "1px solid var(--sched-warning-border)",
+                      background: "var(--sched-warning-bg)",
+                      color: "var(--sched-warning-text)",
+                    }}
+                  >
                     This schedule is currently using{" "}
-                    <span className="font-semibold text-amber-50">
+                    <span
+                      className="font-semibold"
+                      style={{ color: "var(--sched-warning-title)" }}
+                    >
                       {defaultScheduleCalendar?.name}
                     </span>
                     . Changes to{" "}
-                    <span className="font-semibold text-amber-50">
+                    <span
+                      className="font-semibold"
+                      style={{ color: "var(--sched-warning-title)" }}
+                    >
                       {selectedCalendar.name}
                     </span>{" "}
                     will not affect the Gantt until you set it as the schedule default

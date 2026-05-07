@@ -173,6 +173,10 @@
      --sched-selected:       rgba(45,189,182,0.12);
      --sched-hover:          rgba(255,255,255,0.06);
      --sched-summary:        rgba(45,189,182,0.06);
+     --sched-warning-bg:     rgba(245,158,11,0.10);
+     --sched-warning-border: rgba(245,158,11,0.24);
+     --sched-warning-text:   #FDE68A;
+     --sched-warning-title:  #FFFBEB;
      /* Critical path tint — bumped from 0.08 to 0.13 for legibility in dark mode */
      --sched-critical-tint:  rgba(245,101,101,0.13);
      --sched-shadow:         0 12px 40px rgba(0,0,0,0.45);
@@ -303,6 +307,10 @@
      --sched-selected:       rgba(45,189,182,0.14);
      --sched-hover:          rgba(0,0,0,0.04);
      --sched-summary:        rgba(45,189,182,0.08);
+     --sched-warning-bg:     rgba(245,158,11,0.10);
+     --sched-warning-border: rgba(245,158,11,0.28);
+     --sched-warning-text:   #92400E;
+     --sched-warning-title:  #78350F;
      --sched-critical-tint:  rgba(220,38,38,0.07);
      --sched-shadow:         0 12px 40px rgba(0,0,0,0.10);
      --sched-shadow-soft:    0 4px 16px rgba(0,0,0,0.07);
@@ -365,9 +373,23 @@
      .gantt-label { font-size: var(--font-size-gantt); line-height: var(--line-height-gantt); font-weight: 500; }
      .col-header { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
      .task-name { font-size: 13px; font-weight: 500; color: var(--text-primary); }
-     .task-name-summary { font-size: 13px; font-weight: 700; color: var(--text-bright); }
-     .task-data { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
-   }
+   .task-name-summary { font-size: 13px; font-weight: 700; color: var(--text-bright); }
+   .task-data { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+  }
+
+  [data-sonner-toaster] [data-sonner-toast] {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-default) !important;
+    color: var(--text-primary) !important;
+  }
+
+  [data-sonner-toaster] [data-sonner-toast] [data-title] {
+    color: var(--text-primary) !important;
+  }
+
+  [data-sonner-toaster] [data-sonner-toast] [data-description] {
+    color: var(--text-secondary) !important;
+  }
    
    /* ── Gradient utilities ── */
    .bg-gradient-dark { background: linear-gradient(135deg, #0D4D4D 0%, #0A2E2E 100%); }
