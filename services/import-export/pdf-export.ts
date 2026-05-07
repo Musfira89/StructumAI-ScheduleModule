@@ -23,23 +23,24 @@ import {
 const PAGE = { width: 1190, height: 842 }; // A3 landscape — wide enough for ~3 months of week-zoom timeline
 const MARGIN = { top: 14, right: 14, bottom: 14, left: 14 };
 
-const HEADER_HEIGHT = 52;       // tall enough for clean two-row header
-const HEADER_GAP = 6;           // tight gap between header strip and timescale
+const HEADER_HEIGHT = 62;       // professional two-row header with date range strip
+const HEADER_GAP = 4;           // tight gap between header strip and timescale
 const FOOTER_HEIGHT = 18;
-const TIMESCALE_MAJOR_HEIGHT = 24;
-const TIMESCALE_MINOR_HEIGHT = 22;
+const TIMESCALE_MAJOR_HEIGHT = 26;
+const TIMESCALE_MINOR_HEIGHT = 24;
 const TIMESCALE_HEIGHT = TIMESCALE_MAJOR_HEIGHT + TIMESCALE_MINOR_HEIGHT;
-const ROW_HEIGHT = 30;          // comfortable row stride — bars are clearly visible
-const BAR_HEIGHT = 18;          // proportional to row height
-const BAR_PAD = (ROW_HEIGHT - BAR_HEIGHT) / 2;
+const ROW_HEIGHT = 36;          // taller rows — bars clearly readable at stakeholder zoom
+const BAR_HEIGHT = 22;          // proportional — fills ~60% of row height
+const BAR_PAD = (ROW_HEIGHT - BAR_HEIGHT) / 2; // = 7
 
-// Task table columns (left side).
-// Widths sized for content readability — long names like "Signed and sealed drawings"
-// must fit comfortably even when indented at outline level 2 (16px indent).
+// Task table columns — ~23 % of content width so the Gantt gets ~77 %.
+// A3 landscape: 1162pt content → table ≈ 264pt, gantt ≈ 898pt.
+// Name column: 190pt gives 170pt effective after indent (level-2 = 16pt) —
+// "Signed and sealed drawings" (26 chars at 8.5pt ≈ 143pt) fits comfortably.
 const TABLE_COLS = [
-  { key: "id",   label: "ID",        width: 36,  align: "right" as const },
-  { key: "wbs",  label: "WBS",       width: 56,  align: "left"  as const },
-  { key: "name", label: "Task Name", width: 288, align: "left"  as const },
+  { key: "id",   label: "ID",        width: 30,  align: "right" as const },
+  { key: "wbs",  label: "WBS",       width: 44,  align: "left"  as const },
+  { key: "name", label: "Task Name", width: 190, align: "left"  as const },
 ];
 
 const TABLE_WIDTH = TABLE_COLS.reduce((sum, c) => sum + c.width, 0);
@@ -176,21 +177,17 @@ function computeRange(
     Math.ceil((refEnd.getTime() - refStart.getTime()) / (1000 * 60 * 60 * 24))
   );
 
-  // Use the same pxPerDay as the web Gantt for the requested timescale.
-  // This keeps bar widths and week-column widths identical between screen and PDF.
-  // Fall back to "fit the full range" only when the range is too wide to fit at
-  // the target density (e.g. a very long project at Day zoom).
-  const WEB_PX_PER_DAY: Record<string, number> = {
-    day:     38,
-    week:    17,
-    month:    4,
-    quarter:  1.5,
+  // pxPerDay: use the web zoom density when the project fits at that density;
+  // otherwise compress to fit the full timeline on one A3 page.
+  // Crucially: the CHIP LABEL always mirrors input.timescale (not pxPerDay)
+  // so the user who exports at "Weekly" always sees "WEEKLY" in the header.
+  const WEB_PX: Partial<Record<string, number>> = {
+    day: 38, week: 17, month: 4, quarter: 1.5,
   };
-  const targetPxPerDay = timescale ? (WEB_PX_PER_DAY[timescale] ?? null) : null;
-  const pxPerDay =
-    targetPxPerDay !== null && totalDays * targetPxPerDay <= ganttWidth
-      ? targetPxPerDay           // ← identical to web, timeline columns match exactly
-      : ganttWidth / totalDays;  // ← fallback: fit everything on one page
+  const webPx = timescale ? (WEB_PX[timescale] ?? null) : null;
+  const fitPx = ganttWidth / totalDays;
+  // Cap at web density — never zoom in MORE than web (bars would overflow).
+  const pxPerDay = webPx !== null ? Math.min(webPx, fitPx) : fitPx;
 
   return { refStart, refEnd, pxPerDay, totalDays };
 }
@@ -481,21 +478,20 @@ function drawInspectionGlyph(
 
 function getTimelineTitle(
   range: DateRange,
-  requestedTimescale?: TimescaleLevel | null,
-  isDetailPage = false
+  requestedTimescale?: TimescaleLevel | null
 ): "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY" {
-  if (isDetailPage) return "DAILY";
-
-  if (requestedTimescale === "day") return "DAILY";
-  if (requestedTimescale === "week") return "WEEKLY";
-  if (requestedTimescale === "month") return "MONTHLY";
+  // The chip ALWAYS reflects what the user had selected on the web screen —
+  // not the pxPerDay we ended up using (which may be smaller to fit the page).
+  if (requestedTimescale === "day")     return "DAILY";
+  if (requestedTimescale === "week")    return "WEEKLY";
+  if (requestedTimescale === "month")   return "MONTHLY";
   if (requestedTimescale === "quarter") return "QUATERLY";
-
-  if (range.pxPerDay <= 1.35 || range.totalDays >= 900) return "YEARLY";
-  if (range.pxPerDay <= 3 || range.totalDays >= 300) return "QUATERLY";
-  if (range.pxPerDay <= 9 || range.totalDays >= 90) return "MONTHLY";
-  if (range.pxPerDay <= 21 || range.totalDays >= 30) return "WEEKLY";
-  return "DAILY";
+  // Fallback when no explicit timescale is passed (e.g. slice pages)
+  if (range.pxPerDay >= 24) return "DAILY";
+  if (range.pxPerDay >= 10) return "WEEKLY";
+  if (range.pxPerDay >= 2.5) return "MONTHLY";
+  if (range.pxPerDay >= 1.0) return "QUATERLY";
+  return "YEARLY";
 }
 
 // ── PDF generation ────────────────────────────────────────────────────
@@ -617,14 +613,15 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
     displayPage: number,     // 1-based display number
     pageRows: Task[],
     range: DateRange,
-    timelineTitle: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY",
-    timescaleMode: TimescaleLevel | null,
     pageTitle?: string       // optional subtitle for slice pages
   ) {
     if (pageIdx > 0) doc.addPage({ size: [PAGE.width, PAGE.height], margin: 0 });
     doc.rect(0, 0, PAGE.width, PAGE.height).fill(COLOR.pageBg);
 
     const contentBottomY = rowsTop + pageRows.length * ROW_HEIGHT;
+    // Chip title = what user selected on screen (timescale); for slice pages
+    // fall back to pxPerDay-derived title so daily slice pages say "DAILY".
+    const timelineTitle = getTimelineTitle(range, input.timescale ?? null);
 
     drawHeader(
       doc,
@@ -635,11 +632,12 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
       contentTop,
       contentRight,
       timelineTitle,
+      range,
       pageTitle
     );
     drawTimescaleAndShading(
       doc, ganttLeft, timescaleTop, ganttRight, contentBottomY, timescaleBottom,
-      range, defaultCalendar, timescaleMode
+      range, defaultCalendar, input.timescale ?? null
     );
     drawTableHeader(doc, tableLeft, timescaleTop, timescaleBottom);
     drawTodayLine(doc, ganttLeft, timescaleBottom, contentBottomY, range);
@@ -652,9 +650,8 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
       calendarsById,
       input.showCriticalPath ?? false
     );
-    // Match the web workspace layering: dependency connectors sit OVER the
-    // bars, not beneath them. That keeps routing, arrowheads, and elbows
-    // readable even when labels are attached to short bars.
+    // Dependency connectors sit OVER the bars — routing lines and arrowheads
+    // stay readable even when labels are attached to short bars.
     drawDependencyArrows(
       doc, pageRows, input.dependencies,
       ganttLeft, ganttRight, rowsTop, ROW_HEIGHT,
@@ -676,8 +673,6 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
       pageCursor + 1,
       pageRows.map((t) => t),
       fullRange,
-      getTimelineTitle(fullRange, input.timescale),
-      input.timescale ?? null,
       subtitle
     );
     pageCursor++;
@@ -718,8 +713,6 @@ export async function renderSchedulePdf(input: SchedulePdfInput): Promise<Buffer
         pageCursor + 1,
         pageRows,
         sliceRange,
-        getTimelineTitle(sliceRange, input.timescale, true),
-        input.timescale ?? "day",
         subtitle
       );
       pageCursor++;
@@ -747,72 +740,99 @@ function drawHeader(
   top: number,
   right: number,
   timelineTitle: "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY" | "QUATERLY",
+  range: DateRange,
   subtitle?: string
 ) {
   const height = HEADER_HEIGHT;
+  const accentW = 5;           // teal left stripe
+  const innerLeft = left + accentW + 10;
+  const topBand = height * 0.62; // first row occupies 62% of header height
+  const infoBand = height - topBand;
 
-  // Header background
-  doc.rect(left, top, right - left, height).fill(COLOR.headerBg);
+  // ── Background ──────────────────────────────────────────────────────
+  doc.rect(left, top, right - left, topBand).fill(COLOR.headerBg);
+  // Info strip — slightly different tone for separation
+  const infoStripColor =
+    COLOR === LIGHT_COLOR ? "#E8EDF2" : "#0A0A0D";
+  doc.rect(left, top + topBand, right - left, infoBand).fill(infoStripColor);
 
-  // Left teal accent stripe (3px) — matches brand identity
-  doc.rect(left, top, 3, height).fill(COLOR.bar);
+  // Left teal accent stripe — full header height
+  doc.rect(left, top, accentW, height).fill(COLOR.bar);
 
-  const innerLeft = left + 12; // after accent stripe
+  // ── RIGHT side: STRUCTUM wordmark + chip ─────────────────────────────
+  const rightPad = right - 16;
 
-  // ── Top row: schedule name (left) + chip + wordmark (right) ──────────
-  const topRowY = top + 10;
-
-  // STRUCTUM wordmark — far right, small
-  doc
-    .font("Helvetica-Bold")
-    .fontSize(7.5)
-    .fillColor(COLOR.bar)
-    .text("STRUCTUM", right - 76, topRowY, { width: 68, align: "right", lineBreak: false });
-
-  // Timeline mode chip
-  const chipText = timelineTitle;
-  doc.font("Helvetica-Bold").fontSize(8);
-  const chipWidth = Math.max(58, doc.widthOfString(chipText) + 20);
-  const chipX = right - 90 - chipWidth;
-  const chipY = topRowY - 2;
-  doc
-    .roundedRect(chipX, chipY, chipWidth, 17, 8.5)
-    .fillOpacity(0.18)
-    .fill(COLOR.bar)
-    .fillOpacity(1);
+  // STRUCTUM wordmark
   doc
     .font("Helvetica-Bold")
     .fontSize(8)
-    .fillColor(COLOR.bar)
-    .text(chipText, chipX, chipY + 4.5, { width: chipWidth, align: "center", lineBreak: false });
+    .fillColor(COLOR.bar);
+  const brandW = doc.widthOfString("STRUCTUM SCHEDULING");
+  doc.text("STRUCTUM SCHEDULING", rightPad - brandW, top + 11, {
+    lineBreak: false,
+  });
 
-  // Schedule name — left, bold
+  // Timeline mode chip — below wordmark
+  const chipText = timelineTitle;
+  doc.font("Helvetica-Bold").fontSize(7.5);
+  const chipW = Math.max(52, doc.widthOfString(chipText) + 18);
+  const chipX = rightPad - chipW;
+  const chipY = top + 23;
+  doc
+    .roundedRect(chipX, chipY, chipW, 15, 7.5)
+    .fill(COLOR.bar);
   doc
     .font("Helvetica-Bold")
-    .fontSize(15)
-    .fillColor(COLOR.headerText)
-    .text(schedule.name, innerLeft, topRowY - 1, {
-      width: chipX - innerLeft - 12,
-      lineBreak: false,
-    });
+    .fontSize(7.5)
+    .fillColor("#FFFFFF")
+    .text(chipText, chipX, chipY + 4, { width: chipW, align: "center", lineBreak: false });
 
-  // ── Bottom row: subtitle info ─────────────────────────────────────────
-  const bottomRowY = top + 33;
+  // ── LEFT side: schedule name ─────────────────────────────────────────
+  const nameMaxW = chipX - innerLeft - 16;
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(16)
+    .fillColor(COLOR.headerText);
+  const scheduleName = fitSingleLine(doc.font("Helvetica-Bold").fontSize(16), schedule.name, nameMaxW);
+  doc.text(scheduleName, innerLeft, top + 9, { lineBreak: false });
 
-  const subtitleText = subtitle
-    ? `${subtitle}   ·   Page ${page} of ${totalPages}   ·   Generated ${fmtShortDate(new Date().toISOString())}`
-    : `Project start: ${fmtShortDate(schedule.project_start_date)}   ·   Generated ${fmtShortDate(new Date().toISOString())}   ·   Page ${page} of ${totalPages}`;
+  // ── INFO STRIP (bottom band): date range · subtitle · page ───────────
+  const infoY = top + topBand + Math.floor((infoBand - 8) / 2);
+
+  // Date range: "Apr 20, 2026 – Aug 24, 2026"
+  const rangeStart = fmtShortDate(range.refStart.toISOString());
+  const rangeEnd   = fmtShortDate(range.refEnd.toISOString());
+  const dateRangeStr = `${rangeStart} – ${rangeEnd}`;
+
+  const pageStr = `Page ${page} / ${totalPages}`;
+  const generatedStr = `Generated ${fmtShortDate(new Date().toISOString())}`;
+  const subStr = subtitle ?? "Full Schedule Overview";
+
+  const leftInfo  = `${dateRangeStr}   ·   ${subStr}`;
+  const rightInfo = `${generatedStr}   ·   ${pageStr}`;
 
   doc
     .font("Helvetica")
-    .fontSize(8.5)
+    .fontSize(8)
     .fillColor(COLOR.textMuted)
-    .text(subtitleText, innerLeft, bottomRowY, { width: right - innerLeft - 20, lineBreak: false });
-
-  // Bottom separator line
+    .text(leftInfo, innerLeft, infoY, {
+      width: (right - innerLeft) * 0.62,
+      lineBreak: false,
+    });
   doc
-    .strokeColor(COLOR.borderStrong)
-    .lineWidth(0.75)
+    .font("Helvetica")
+    .fontSize(8)
+    .fillColor(COLOR.textMuted)
+    .text(rightInfo, left, infoY, {
+      width: right - left - 16,
+      align: "right",
+      lineBreak: false,
+    });
+
+  // ── Separator between header and timescale ───────────────────────────
+  doc
+    .strokeColor(COLOR.bar)
+    .lineWidth(1.5)
     .moveTo(left, top + height)
     .lineTo(right, top + height)
     .stroke();
@@ -891,10 +911,24 @@ function drawTimescaleAndShading(
   timescaleBottom: number,
   range: DateRange,
   calendar: Calendar | null,
-  timescaleMode: TimescaleLevel | null
+  requestedTimescale: TimescaleLevel | null
 ) {
-  const headerBottom = timescaleTop;
-  const minorTop = headerBottom + TIMESCALE_MAJOR_HEIGHT;
+  const minorTop = timescaleTop + TIMESCALE_MAJOR_HEIGHT;
+  const pxpd = range.pxPerDay;
+
+  // Label granularity: always respect what the user selected on screen.
+  // pxPerDay just controls spacing — not which labels to show.
+  // Exception: day labels need ≥12px/cell to be legible; fall back to weeks.
+  const effectiveTS: TimescaleLevel = requestedTimescale
+    ?? (pxpd >= 20 ? "day" : pxpd >= 5 ? "week" : "month");
+
+  const isDayLevel  = effectiveTS === "day" && pxpd >= 12; // need room for "Mo\n4"
+  const isWeekLevel = effectiveTS === "week" || (effectiveTS === "day" && pxpd < 12);
+  // isMonthLevel = effectiveTS === "month" || "quarter"
+
+  // Major row: "Month Year" for day/week view; "Year" for month/quarter view
+  const majorIsYear = effectiveTS === "month" || effectiveTS === "quarter";
+
   const calendarForHeader = calendar
     ? {
         workweek: calendar.workweek,
@@ -903,209 +937,180 @@ function drawTimescaleAndShading(
         allow_weekend_work: calendar.allow_weekend_work,
       }
     : null;
-  const effectiveTimescale = timescaleMode ?? "week";
-  const showDayLabels =
-    effectiveTimescale === "day" && range.pxPerDay >= 14;
-  const showWeekLabels =
-    effectiveTimescale === "week" ||
-    (!showDayLabels && effectiveTimescale !== "month" && effectiveTimescale !== "quarter");
-  const showMonthMinorLabels =
-    effectiveTimescale === "month" || effectiveTimescale === "quarter";
 
-  doc.rect(left, headerBottom, right - left, TIMESCALE_MAJOR_HEIGHT).fill(COLOR.timescaleBg);
+  // ── Timescale row backgrounds ─────────────────────────────────────────
+  doc.rect(left, timescaleTop, right - left, TIMESCALE_MAJOR_HEIGHT).fill(COLOR.timescaleBg);
   doc.rect(left, minorTop, right - left, TIMESCALE_MINOR_HEIGHT).fill(COLOR.timescaleAlt);
 
-  // Day cells: shade non-working time through the minor header row and the
-  // gantt body so the PDF matches the live schedule's weekend pattern.
-  const dayCursor = new Date(range.refStart);
-  dayCursor.setHours(0, 0, 0, 0);
-  for (let di = 0; di < range.totalDays; di++) {
-    const dx = left + di * range.pxPerDay;
-    if (dx >= right) break;
-    const nextX = Math.min(right, dx + range.pxPerDay);
-    const cellWidth = Math.max(nextX - dx, 0.5);
-    const reason = getNonWorkingReason(dayCursor, calendarForHeader);
-    const isNonWorking = reason !== null;
-    const shade =
-      reason === "holiday" || reason === "exception"
-        ? COLOR.holiday
-        : COLOR.weekend;
+  // ── PASS 1: Weekend / holiday shading (always) + day-level grid lines ─
+  // Iterating every day for shading is correct at all zoom levels — the
+  // resulting rectangles just get very narrow at month zoom. We only draw
+  // VISIBLE grid lines (vertical separators) at the appropriate granularity.
+  {
+    const cur = new Date(range.refStart);
+    cur.setHours(0, 0, 0, 0);
+    for (let di = 0; di < range.totalDays; di++) {
+      const dx = left + di * pxpd;
+      if (dx > right) break;
+      const cellW = Math.max(Math.min(pxpd, right - dx), 0.5);
+      const reason = getNonWorkingReason(cur, calendarForHeader);
+      const isOff = reason !== null;
+      const shade = (reason === "holiday" || reason === "exception") ? COLOR.holiday : COLOR.weekend;
 
-    if (isNonWorking) {
-      doc.rect(dx, minorTop, cellWidth, TIMESCALE_MINOR_HEIGHT).fill(shade);
-      for (let stripeY = timescaleBottom, stripe = 0; stripeY < bodyBottom; stripeY += ROW_HEIGHT, stripe++) {
-        const stripeHeight = Math.min(ROW_HEIGHT, bodyBottom - stripeY);
-        const stripeShade =
-          reason === "holiday" || reason === "exception"
-            ? stripe % 2 === 0
-              ? COLOR.holiday
-              : COLOR === LIGHT_COLOR
-              ? "#FFEAEA"
-              : COLOR.holiday
-            : stripe % 2 === 0
-            ? COLOR.weekend
-            : COLOR === LIGHT_COLOR
-            ? "#F5F6F8"
-            : "#1A1A1E";
-        doc.rect(dx, stripeY, cellWidth, stripeHeight).fill(stripeShade);
+      if (isOff) {
+        // Shade the minor timescale row
+        doc.rect(dx, minorTop, cellW, TIMESCALE_MINOR_HEIGHT).fill(shade);
+        // Shade the full gantt body column
+        doc.rect(dx, timescaleBottom, cellW, bodyBottom - timescaleBottom).fill(shade);
       }
+
+      // Day-level grid lines — only draw at day zoom where they are meaningful.
+      // At week/month zoom these would create a dense, cluttered mesh.
+      if (isDayLevel) {
+        doc
+          .strokeColor(isOff ? COLOR.borderStrong : COLOR.border)
+          .lineWidth(0.25)
+          .moveTo(dx, minorTop)
+          .lineTo(dx, bodyBottom)
+          .stroke();
+
+        // Day letter + date number in minor row
+        if (cellW >= 14) {
+          const dow = cur.getDay();
+          doc
+            .font("Helvetica-Bold")
+            .fontSize(6.5)
+            .fillColor(isOff ? COLOR.textMuted : COLOR.textBright)
+            .text(DAY_SHORT[dow], dx, minorTop + 3, {
+              width: cellW, align: "center", lineBreak: false,
+            });
+          if (cellW >= 18) {
+            doc
+              .font("Helvetica")
+              .fontSize(8)
+              .fillColor(isOff ? COLOR.textMuted : COLOR.text)
+              .text(String(cur.getDate()), dx, minorTop + 12, {
+                width: cellW, align: "center", lineBreak: false,
+              });
+          }
+        }
+      }
+
+      cur.setDate(cur.getDate() + 1);
     }
+  }
 
-    // Daily grid line through minor row and gantt body.
-    doc
-      .strokeColor(di === 0 ? COLOR.borderStrong : COLOR.border)
-      .lineWidth(di === 0 ? 0.45 : 0.2)
-      .moveTo(dx, minorTop)
-      .lineTo(dx, bodyBottom)
-      .stroke();
+  // ── PASS 2: Week-boundary grid lines (week level only) ────────────────
+  if (isWeekLevel) {
+    const weekCur = new Date(range.refStart);
+    weekCur.setHours(0, 0, 0, 0);
+    const dow0 = weekCur.getDay();
+    weekCur.setDate(weekCur.getDate() + (dow0 === 0 ? -6 : 1 - dow0)); // snap to Monday
+    const minorLabelY = minorTop + Math.floor((TIMESCALE_MINOR_HEIGHT - 9) / 2);
+    while (weekCur <= range.refEnd) {
+      const x = left + dayOffset(weekCur, range.refStart) * pxpd;
+      if (x >= left && x <= right) {
+        // Week separator line — a clean single stroke per week
+        doc
+          .strokeColor(COLOR.borderStrong)
+          .lineWidth(0.3)
+          .moveTo(x, minorTop)
+          .lineTo(x, bodyBottom)
+          .stroke();
+        // Week date label
+        const labelW = Math.max(28, pxpd * 7 - 6);
+        if (x + 4 + labelW <= right) {
+          doc
+            .font("Helvetica")
+            .fontSize(8.5)
+            .fillColor(COLOR.text)
+            .text(
+              `${MONTHS_SHORT[weekCur.getMonth()]} ${weekCur.getDate()}`,
+              x + 4, minorLabelY,
+              { width: labelW, lineBreak: false }
+            );
+        }
+      }
+      weekCur.setDate(weekCur.getDate() + 7);
+    }
+  }
 
-    if (showDayLabels && cellWidth >= 12) {
-      doc
-        .font("Helvetica-Bold")
-        .fontSize(7)
-        .fillColor(COLOR.textMuted)
-        .text(DAY_SHORT[dayCursor.getDay()], dx, minorTop + 2, {
-          width: cellWidth,
-          align: "center",
-          lineBreak: false,
-        });
-      if (cellWidth >= 16) {
+  // ── PASS 3: Month-boundary lines + labels (always) ───────────────────
+  {
+    const majorLabelY = timescaleTop + Math.floor((TIMESCALE_MAJOR_HEIGHT - 10) / 2);
+    const minorLabelY = minorTop + Math.floor((TIMESCALE_MINOR_HEIGHT - 9) / 2);
+    const mCur = new Date(range.refStart.getFullYear(), range.refStart.getMonth(), 1);
+    while (mCur < range.refEnd) {
+      const mNext = new Date(mCur.getFullYear(), mCur.getMonth() + 1, 1);
+      const mx   = left + dayOffset(mCur,  range.refStart) * pxpd;
+      const mnx  = left + dayOffset(mNext, range.refStart) * pxpd;
+      const cx   = Math.max(mx, left);
+      const cw   = Math.min(mnx, right) - cx;
+
+      // Month boundary line (strong vertical — matches web month separator)
+      if (mx > left && mx < right) {
+        doc
+          .strokeColor(COLOR.borderStrong)
+          .lineWidth(0.55)
+          .moveTo(mx, timescaleTop)
+          .lineTo(mx, bodyBottom)
+          .stroke();
+      }
+
+      // Major row label: "May 2026" (or just "2026" when month density)
+      if (cw > 20) {
+        let majorLabel: string;
+        if (majorIsYear) {
+          // Only draw the year label at the first month of the year
+          majorLabel = mCur.getMonth() === 0 || mCur.getTime() === range.refStart.getTime()
+            ? `${mCur.getFullYear()}`
+            : "";
+        } else {
+          majorLabel = fitSingleLine(
+            doc.font("Helvetica-Bold").fontSize(10),
+            `${MONTHS_SHORT[mCur.getMonth()]} ${mCur.getFullYear()}`,
+            cw - 12
+          );
+        }
+        if (majorLabel) {
+          doc
+            .font("Helvetica-Bold")
+            .fontSize(10)
+            .fillColor(COLOR.textBright)
+            .text(majorLabel, cx + 6, majorLabelY, {
+              width: cw - 12, align: "left", lineBreak: false,
+            });
+        }
+      }
+
+      // Minor row label at month/quarter level
+      if (!isDayLevel && !isWeekLevel && cw > 20) {
         doc
           .font("Helvetica")
-          .fontSize(8)
-          .fillColor(isNonWorking ? COLOR.textMuted : COLOR.text)
-          .text(String(dayCursor.getDate()), dx, minorTop + 10, {
-            width: cellWidth,
-            align: "center",
-            lineBreak: false,
+          .fontSize(9)
+          .fillColor(COLOR.text)
+          .text(MONTHS_SHORT[mCur.getMonth()], cx + 5, minorLabelY, {
+            width: cw - 10, lineBreak: false,
           });
       }
-    }
 
-    dayCursor.setDate(dayCursor.getDate() + 1);
-  }
-
-  // Major ticks (months).
-  const monthCursor = new Date(
-    range.refStart.getFullYear(),
-    range.refStart.getMonth(),
-    1
-  );
-  const majorLabelY = headerBottom + Math.max(0, (TIMESCALE_MAJOR_HEIGHT - 10) / 2);
-  doc.font("Helvetica-Bold").fontSize(10).fillColor(COLOR.textBright);
-  while (monthCursor < range.refEnd) {
-    const next = new Date(
-      monthCursor.getFullYear(),
-      monthCursor.getMonth() + 1,
-      1
-    );
-    const x = left + dayOffset(monthCursor, range.refStart) * range.pxPerDay;
-    const nextX = left + dayOffset(next, range.refStart) * range.pxPerDay;
-    const cx = Math.max(x, left);
-    const cw = Math.min(nextX, right) - cx;
-    if (cw > 62) {
-      const monthLabel = fitSingleLine(
-        doc.font("Helvetica-Bold").fontSize(10),
-        `${MONTHS_SHORT[monthCursor.getMonth()]} ${monthCursor.getFullYear()}`,
-        cw - 12
-      );
-      doc.text(
-        monthLabel,
-        cx + 6,
-        majorLabelY,
-        { width: cw - 12, align: "left", lineBreak: false }
-      );
-    }
-    if (x > left) {
-      doc
-        .strokeColor(COLOR.borderStrong)
-        .lineWidth(0.45)
-        .moveTo(x, headerBottom)
-        .lineTo(x, bodyBottom)
-        .stroke();
-    }
-    monthCursor.setTime(next.getTime());
-  }
-
-  // Weekly labels for compressed views.
-  if (showWeekLabels) {
-    const weekCursor = new Date(range.refStart);
-    weekCursor.setHours(0, 0, 0, 0);
-    const dow = weekCursor.getDay();
-    const daysToMonday = dow === 0 ? -6 : 1 - dow;
-    weekCursor.setDate(weekCursor.getDate() + daysToMonday);
-    const minorLabelY =
-      minorTop + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
-    while (weekCursor < range.refEnd) {
-      const x = left + dayOffset(weekCursor, range.refStart) * range.pxPerDay;
-      if (x >= left && x < right) {
-        doc
-          .font("Helvetica")
-          .fontSize(8.5)
-          .fillColor(COLOR.textMuted)
-          .text(
-            `${MONTHS_SHORT[weekCursor.getMonth()]} ${weekCursor.getDate()}`,
-            x + 4,
-            minorLabelY,
-            {
-              width: Math.max(24, range.pxPerDay * 7 - 8),
-              align: "left",
-              lineBreak: false,
-            }
-          );
-      }
-      weekCursor.setDate(weekCursor.getDate() + 7);
+      mCur.setTime(mNext.getTime());
     }
   }
 
-  if (showMonthMinorLabels) {
-    const monthCursorMinor = new Date(
-      range.refStart.getFullYear(),
-      range.refStart.getMonth(),
-      1
-    );
-    const minorLabelY =
-      minorTop + Math.max(0, (TIMESCALE_MINOR_HEIGHT - 9) / 2);
-    while (monthCursorMinor < range.refEnd) {
-      const next = new Date(
-        monthCursorMinor.getFullYear(),
-        monthCursorMinor.getMonth() + 1,
-        1
-      );
-      const x = left + dayOffset(monthCursorMinor, range.refStart) * range.pxPerDay;
-      const nextX = left + dayOffset(next, range.refStart) * range.pxPerDay;
-      const width = Math.min(nextX, right) - Math.max(x, left);
-      if (width > 16) {
-        doc
-          .font("Helvetica")
-          .fontSize(8.5)
-          .fillColor(COLOR.textMuted)
-          .text(
-            MONTHS_SHORT[monthCursorMinor.getMonth()],
-            Math.max(x, left) + 4,
-            minorLabelY,
-            {
-              width: width - 8,
-              align: "left",
-              lineBreak: false,
-            }
-          );
-      }
-      monthCursorMinor.setTime(next.getTime());
-    }
-  }
-
+  // ── Bottom border of timescale row (clean separator before task rows) ─
   doc
     .strokeColor(COLOR.borderStrong)
-    .lineWidth(0.5)
+    .lineWidth(0.6)
     .moveTo(left, timescaleBottom)
     .lineTo(right, timescaleBottom)
     .stroke();
 
+  // Left edge of gantt area
   doc
     .strokeColor(COLOR.borderStrong)
-    .lineWidth(1)
-    .moveTo(left, headerBottom)
+    .lineWidth(0.75)
+    .moveTo(left, timescaleTop)
     .lineTo(left, bodyBottom)
     .stroke();
 }
@@ -1197,7 +1202,10 @@ function drawRows(
 
     // ── Table cells ──
     let cx = tableLeft;
-    const cellY = rowTop + 5;
+    // Vertically center 9.5pt text within the row.
+    // PDFKit renders text from the ascender line; subtract ~half the cap height (≈6pt)
+    // to visually center it in the row box.
+    const cellY = rowTop + Math.floor((ROW_HEIGHT - 9.5) / 2) - 1;
     const indentPx = task.outline_level * 8;
     const wbs = computeWbs(task.task_uid, allTasks);
 
@@ -1459,7 +1467,9 @@ function drawDependencyArrows(
   // Clip arrows to the Gantt area — never let them draw into the task table.
   const rowsBottom = rowsTop + pageRows.length * rowH;
   doc.rect(ganttLeft, rowsTop, ganttRight - ganttLeft, rowsBottom - rowsTop).clip();
-  doc.lineCap("round").lineJoin("round");
+  // Square caps + miter joins = sharp, crisp L-shaped routing.
+  // Round joins at low pxPerDay make straight paths look wavy/curved.
+  doc.lineCap("square").lineJoin("miter");
 
   for (const dep of dependencies) {
     const pred = onPage.get(dep.predecessor_task_uid);
@@ -1473,22 +1483,19 @@ function drawDependencyArrows(
     if (!predBar || !succBar) continue;
 
     const linkType = (dep.link_type ?? "FS") as "FS" | "SS" | "FF" | "SF";
-    const geometry = computeDependencyGeometry(
-      dep,
-      predBar,
-      succBar,
-      linkType
-    );
+    const geometry = computeDependencyGeometry(dep, predBar, succBar, linkType);
     if (!geometry) continue;
 
+    // Arrows are always a muted blue-gray — thin and subtle so they hint at
+    // sequence without competing with bar readability. Driving/critical arrows
+    // get a slightly brighter shade and slightly heavier line, NOT red
+    // (bars already carry the critical-path red signal).
     const isHighlighted = showCriticalPath && !!dep.is_driving;
     const stroke = isHighlighted
-      ? COLOR.critical
-      : COLOR === LIGHT_COLOR
-      ? "#5E7C84"
-      : "#86A7AF";
-    const lineW = isHighlighted ? 2.15 : 1.8;
-    const arrowOpacity = isHighlighted ? 0.98 : 0.96;
+      ? (COLOR === LIGHT_COLOR ? "#2DBDB6" : "#6EC5C2")   // teal accent for driving
+      : (COLOR === LIGHT_COLOR ? "#7A9BA8" : "#91B3BC");   // slate-gray for regular
+    const lineW = isHighlighted ? 1.0 : 0.75;
+    const arrowOpacity = isHighlighted ? 0.85 : 0.65;
 
     doc
       .strokeColor(stroke)
@@ -1502,17 +1509,9 @@ function drawDependencyArrows(
     }
     doc.stroke();
 
-    doc
-      .fillColor(stroke)
-      .circle(geometry.from.x, geometry.from.y, isHighlighted ? 2.4 : 1.8)
-      .fill();
-    doc
-      .fillColor(stroke)
-      .circle(geometry.to.x, geometry.to.y, isHighlighted ? 2.4 : 1.8)
-      .fill();
-
+    // Arrowhead at the target end only — no endpoint circles (they add noise)
     const prevPoint = geometry.points[geometry.points.length - 2];
-    const endPoint = geometry.points[geometry.points.length - 1];
+    const endPoint  = geometry.points[geometry.points.length - 1];
     drawArrowHead(
       doc,
       endPoint.x,
@@ -1608,18 +1607,19 @@ function buildDependencyPoints(
     ];
   }
 
-  const goDown = from.y <= to.y;
-  const detourY = goDown
-    ? Math.max(from.y, to.y) + predBar.h * 0.9
-    : Math.min(from.y, to.y) - predBar.h * 0.9;
-
+  // Backward connection: successor starts before predecessor finishes.
+  // Route through the midpoint Y between the two bar centres — this keeps
+  // the path strictly between from.y and to.y, entirely within the clip area.
+  // Old code used detourY = max(from,to).y + h*0.9 which went BELOW the row,
+  // causing paths to escape the clip and look like squiggly inter-row lines.
+  const midY = (from.y + to.y) / 2;
   return [
     from,
-    { x: midX1, y: from.y },
-    { x: midX1, y: detourY },
-    { x: midX2, y: detourY },
-    { x: midX2, y: to.y },
-    to,
+    { x: midX1, y: from.y },   // exit stub
+    { x: midX1, y: midY },      // drop / rise to between-row midpoint
+    { x: midX2, y: midY },      // traverse horizontally at safe Y
+    { x: midX2, y: to.y },      // align to successor bar Y
+    to,                          // arrive at successor
   ];
 }
 

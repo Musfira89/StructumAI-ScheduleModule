@@ -92,20 +92,24 @@ export function computeDateRange(
   tasks: { start_at: string | null; finish_at: string | null }[],
   pxPerDay: number
 ): GanttDateRange {
-  let minDate = new Date(projectStart);
-  let maxDate = new Date(projectStart);
-
+  const datedPoints: Date[] = [];
   for (const t of tasks) {
-    if (t.start_at) {
-      const s = new Date(t.start_at);
-      if (s < minDate) minDate = s;
-      if (s > maxDate) maxDate = s;
-    }
-    if (t.finish_at) {
-      const f = new Date(t.finish_at);
-      if (f > maxDate) maxDate = f;
-    }
+    if (t.start_at) datedPoints.push(new Date(t.start_at));
+    if (t.finish_at) datedPoints.push(new Date(t.finish_at));
   }
+
+  let minDate =
+    datedPoints.length > 0
+      ? new Date(
+          Math.min(...datedPoints.map((date) => date.getTime()))
+        )
+      : new Date(projectStart);
+  let maxDate =
+    datedPoints.length > 0
+      ? new Date(
+          Math.max(...datedPoints.map((date) => date.getTime()))
+        )
+      : new Date(projectStart);
 
   // Zoom-aware padding: the more zoomed out, the less empty space matters.
   // pxPerDay: day=38, week=17, month=4, quarter=1.5
@@ -115,22 +119,22 @@ export function computeDateRange(
 
   if (pxPerDay >= 30) {
     // Day view — tight padding, tasks should fill the viewport
-    leadInDays = 1;
-    trailingDays = 5;
-    minRangeDays = 14;
+    leadInDays = 0;
+    trailingDays = 3;
+    minRangeDays = 10;
   } else if (pxPerDay >= 12) {
     // Week view
     leadInDays = 1;
-    trailingDays = 7;
-    minRangeDays = 28;
+    trailingDays = 5;
+    minRangeDays = 21;
   } else if (pxPerDay >= 3) {
     // Month view
-    leadInDays = 1;
+    leadInDays = 2;
     trailingDays = 14;
     minRangeDays = 60;
   } else {
     // Quarter/year view — slightly more breathing room
-    leadInDays = 1;
+    leadInDays = 2;
     trailingDays = 21;
     minRangeDays = 90;
   }
@@ -345,6 +349,16 @@ export interface NonWorkingColumn {
 
 /**
  * Generate non-working column positions for background shading.
+ *
+ * Contiguous non-working days of the same reason are merged into a single
+ * rectangle. This is critical for small pxPerDay values (PDF / zoomed-out
+ * views) where individual per-day columns would render as hairlines and
+ * bleed into adjacent working-day cells due to sub-pixel rounding.
+ *
+ * Width is derived from dateToX(dayAfterBlock) − dateToX(blockStart) so
+ * the rectangle spans exactly the same pixels that the timescale header
+ * allocated to those day cells — guaranteeing header/body alignment at
+ * any zoom level, including the PDF report.
  */
 export function generateNonWorkingColumns(
   range: GanttDateRange,
@@ -355,15 +369,45 @@ export function generateNonWorkingColumns(
   let current = new Date(range.refStart);
   current.setHours(0, 0, 0, 0);
 
-  while (current < range.refEnd) {
-    const reason = getNonWorkingReason(current, calendar);
-    if (reason) {
-      columns.push({
-        x: dateToX(current, range.refStart, pxPerDay),
-        width: pxPerDay,
-        reason,
-      });
+  // Walk every day in the range, grouping consecutive non-working days of
+  // the same type into a single merged rectangle.
+  let blockStart: Date | null = null;
+  let blockReason: NonWorkingColumn["reason"] | null = null;
+
+  const flushBlock = (endDate: Date) => {
+    if (!blockStart || !blockReason) return;
+    const x = dateToX(blockStart, range.refStart, pxPerDay);
+    const xEnd = dateToX(endDate, range.refStart, pxPerDay);
+    const width = xEnd - x;
+    if (width > 0) {
+      columns.push({ x, width, reason: blockReason });
     }
+    blockStart = null;
+    blockReason = null;
+  };
+
+  // Iterate one day past refEnd so we can flush the final open block.
+  const sentinel = new Date(range.refEnd);
+  sentinel.setDate(sentinel.getDate() + 1);
+  sentinel.setHours(0, 0, 0, 0);
+
+  while (current <= sentinel) {
+    const atEnd = current >= range.refEnd;
+    const reason = atEnd ? null : getNonWorkingReason(current, calendar);
+
+    if (reason && reason === blockReason) {
+      // Continue the current block — just advance the day.
+    } else {
+      // Close the previous block (if any) at today's boundary.
+      flushBlock(current);
+
+      if (reason) {
+        // Start a new block from today.
+        blockStart = new Date(current);
+        blockReason = reason;
+      }
+    }
+
     current.setDate(current.getDate() + 1);
   }
 

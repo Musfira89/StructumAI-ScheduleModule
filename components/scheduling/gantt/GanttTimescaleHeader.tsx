@@ -82,7 +82,7 @@ export function GanttTimescaleHeader({
         width: dateRange.totalWidth,
         minWidth: "100%",
         background: "var(--bg-grid-header)",
-        borderBottom: "1px solid var(--grid-header-border)",
+        borderBottom: "0",
       }}
     >
       {/* Major row — month / quarter / year labels */}

@@ -48,20 +48,22 @@ function LabelPill({
   children,
   background,
   borderColor,
+  textColor,
 }: {
   children: ReactNode;
   background: string;
   borderColor?: string;
+  textColor?: string;
 }) {
   return (
     <span
       className="inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold"
       style={{
-        color: "var(--gantt-bar-label-color, #FFFFFF)",
+        color: textColor ?? "var(--gantt-bar-label-color, #FFFFFF)",
         background,
         border: borderColor ? `1px solid ${borderColor}` : "1px solid transparent",
         boxShadow: "0 1px 3px rgba(0,0,0,0.25)",
-        textShadow: "0 1px 2px rgba(0,0,0,0.35)",
+        textShadow: textColor ? "none" : "0 1px 2px rgba(0,0,0,0.35)",
       }}
     >
       {children}
@@ -98,6 +100,9 @@ interface InteractiveGanttRowProps {
   dragState: DragState | null;
   isConnectorDragging: boolean;
   calendarData?: CalendarData | null;
+  rowHeight?: number;
+  barHeight?: number;
+  barTopOffset?: number;
   onSelect: () => void;
   onDragStart: (taskUid: string, mode: DragMode, startX: number) => void;
   onConnectorDragStart: (taskUid: string, edge: "start" | "finish", clientX: number, clientY: number) => void;
@@ -274,6 +279,9 @@ function InteractiveGanttRowInner({
   dragState,
   isConnectorDragging,
   calendarData = null,
+  rowHeight = ROW_HEIGHT,
+  barHeight = BAR_HEIGHT,
+  barTopOffset = BAR_TOP_OFFSET,
   onSelect,
   onDragStart,
   onConnectorDragStart,
@@ -359,12 +367,12 @@ function InteractiveGanttRowInner({
   // ══════════════════════════════════════════════════════════
   if (isMilestone) {
     const cx = barLeft;
-    const cy = BAR_TOP_OFFSET + BAR_HEIGHT / 2;
+    const cy = barTopOffset + barHeight / 2;
     const size = 16;
     const isComplete = pctComplete >= 100;
     const color = isCritical
       ? "var(--gantt-critical, #F56565)"
-      : "var(--gantt-milestone, #ECC94B)";
+      : "var(--gantt-milestone-light, #FDE68A)";
 
     return (
       <div
@@ -399,12 +407,15 @@ function InteractiveGanttRowInner({
             <Check className="h-3 w-3 text-white drop-shadow" strokeWidth={3} />
           </div>
         )}
-        {/* Milestone label — keep it readable in both themes. */}
+        {/* Milestone label — background matches the diamond colour. */}
         <div
           className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap"
           style={{ left: size / 2 + 8 }}
         >
-          <LabelPill background="rgba(15,23,42,0.72)">
+          <LabelPill
+            background={color}
+            textColor={isCritical ? "#FFFFFF" : "rgba(120,53,15,0.95)"}
+          >
             {isInspection && <InspectionIcon />}
             <span className="truncate">{task.name}</span>
           </LabelPill>
@@ -443,7 +454,7 @@ function InteractiveGanttRowInner({
     const SUMMARY_BAR_HEIGHT = 3;
     const TICK_WIDTH = 2;
     const TICK_HEIGHT = 7;
-    const sy = BAR_TOP_OFFSET + BAR_HEIGHT - SUMMARY_BAR_HEIGHT;
+    const sy = barTopOffset + barHeight - SUMMARY_BAR_HEIGHT;
     const criticalColor = "#F56565";
     const normalColor = "#2DBDB6";
     const solidColor = isCritical ? criticalColor : normalColor;
@@ -451,7 +462,7 @@ function InteractiveGanttRowInner({
     return (
       <div
         className="absolute cursor-pointer"
-        style={{ left: barLeft, top: 0, width: barWidth, height: ROW_HEIGHT }}
+        style={{ left: barLeft, top: 0, width: barWidth, height: rowHeight }}
         onClick={(e) => { e.stopPropagation(); onSelect(); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -464,7 +475,9 @@ function InteractiveGanttRowInner({
         >
           <LabelPill
             background={
-              isCritical ? "rgba(245,101,101,0.92)" : "rgba(15,23,42,0.72)"
+              isCritical
+                ? "var(--gantt-critical-label-bg, rgba(245,101,101,0.92))"
+                : "var(--gantt-summary-label-bg, rgba(15,23,42,0.72))"
             }
           >
             {isInspection && <InspectionIcon />}
@@ -550,24 +563,13 @@ function InteractiveGanttRowInner({
     ? "var(--gantt-inspection-hover, #FBBF24)"
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
-  // Label placement: show inside when the bar is wide enough; otherwise use
-  // an attached nameplate that starts on the bar and extends right so the
-  // full task name stays readable.
   const labelText = task.name;
-  const estimatedLabelWidth = labelText.length * 6.2 + (isInspection ? 30 : 16); // rough px estimate
 
   // Non-working day segmentation is disabled — bars render as solid continuous
   // blocks (MS Project style). The task's start_at/finish_at already accounts
   // for non-working days in the scheduling engine; fragmenting the bar adds
   // visual noise without conveying additional information.
   const barSegments = null;
-  const usableLabelWidth = barWidth;
-  const showLabelInside = usableLabelWidth >= estimatedLabelWidth;
-  const insideLabelLeft = 0;
-  const attachedLabelWidth = Math.max(
-    barWidth,
-    Math.min(Math.max(estimatedLabelWidth + 10, 58), 320)
-  );
 
   // Determine the fill color (resolved once, used across segments)
   const fillColor = hovered && !isDragging ? barHoverColor : barColor;
@@ -582,9 +584,9 @@ function InteractiveGanttRowInner({
       className={`absolute select-none ${isDragging ? "z-30" : isSelected ? "z-10" : ""}`}
       style={{
         left: barLeft,
-        top: BAR_TOP_OFFSET,
+        top: barTopOffset,
         width: barWidth,
-        height: BAR_HEIGHT,
+        height: barHeight,
         // Move drag: GPU-composited transform → zero layout cost, silky smooth
         transform: dragTranslateX !== 0 ? `translateX(${dragTranslateX}px)` : undefined,
         willChange: isDragging ? "transform" : "auto",
@@ -606,7 +608,7 @@ function InteractiveGanttRowInner({
                 left: seg.relX,
                 top: 0,
                 width: Math.max(seg.w, 2),
-                height: BAR_HEIGHT,
+                height: barHeight,
                 background: fillColor,
                 borderRadius:
                   idx === 0 && barSegments[barSegments.length - 1] === seg
@@ -650,7 +652,7 @@ function InteractiveGanttRowInner({
               className="absolute pointer-events-none"
               style={{
                 left: seg.relX,
-                top: Math.floor(BAR_HEIGHT / 2),
+                top: Math.floor(barHeight / 2),
                 width: Math.max(seg.w, 1),
                 height: 1.5,
                 background: fillColor,
@@ -687,55 +689,28 @@ function InteractiveGanttRowInner({
         </div>
       )}
 
-      {/* Label INSIDE bar — white text with a soft shadow keeps it
-          legible on the teal bar AND on the darker teal progress
-          overlay, in both light and dark themes. */}
-      {showLabelInside && (
-        <div
-          className="pointer-events-none absolute flex items-center px-2"
-          style={{
-            left: insideLabelLeft,
-            top: 0,
-            width: usableLabelWidth,
-            height: BAR_HEIGHT,
-          }}
+      {/* Label OUTSIDE bar — plain text to the right, no background pill.
+          MS-Project style: clean, professional, no visual clutter on the bar. */}
+      <div
+        className="pointer-events-none absolute flex items-center"
+        style={{
+          left: barWidth + 5,
+          top: 0,
+          height: barHeight,
+          maxWidth: 260,
+          overflow: "visible",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <LabelPill
+          background="var(--gantt-outside-label-bg, rgba(255,255,255,0.94))"
+          borderColor="var(--gantt-outside-label-border, rgba(15,23,42,0.12))"
+          textColor="var(--text-primary)"
         >
-          <span
-            className="inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
-            style={{
-              color: "var(--gantt-bar-label-color, #FFFFFF)",
-              textShadow: "0 1px 2px rgba(0,0,0,0.45)",
-            }}
-          >
-            {isInspection && <InspectionIcon inside />}
-            <span className="truncate">{labelText}</span>
-          </span>
-        </div>
-      )}
-
-      {/* Attached label plate for narrow bars. It starts on the task bar so
-          the task still reads as one named bar instead of a second object. */}
-      {!showLabelInside && (
-        <div
-          className="pointer-events-none absolute left-0 top-0 flex items-center px-2"
-          style={{
-            width: attachedLabelWidth,
-            height: BAR_HEIGHT,
-            overflow: "visible",
-          }}
-        >
-          <span
-            className="relative z-[1] inline-flex max-w-full items-center gap-1 truncate text-[10.5px] font-semibold"
-            style={{
-              color: "var(--gantt-bar-label-color, #FFFFFF)",
-              textShadow: "0 1px 2px rgba(0,0,0,0.45)",
-            }}
-          >
-            {isInspection && <InspectionIcon inside />}
-            <span className="truncate">{labelText}</span>
-          </span>
-        </div>
-      )}
+          {isInspection && <InspectionIcon />}
+          <span className="truncate">{labelText}</span>
+        </LabelPill>
+      </div>
 
       {/* Resize handle indicators (visible on hover) */}
       {hovered && !isDragging && (
@@ -817,7 +792,7 @@ function InteractiveGanttRowInner({
           <ConnectorHandle
             edge="start"
             x={-CONNECTOR_SIZE / 2 - 1}
-            y={(BAR_HEIGHT - CONNECTOR_SIZE) / 2}
+            y={(barHeight - CONNECTOR_SIZE) / 2}
             onMouseDown={(e) => handleConnectorMouseDown("start", e)}
             onMouseUp={() => handleConnectorDrop("start")}
             isConnectorDragging={isConnectorDragging}
@@ -825,7 +800,7 @@ function InteractiveGanttRowInner({
           <ConnectorHandle
             edge="finish"
             x={barWidth - CONNECTOR_SIZE / 2 + 1}
-            y={(BAR_HEIGHT - CONNECTOR_SIZE) / 2}
+            y={(barHeight - CONNECTOR_SIZE) / 2}
             onMouseDown={(e) => handleConnectorMouseDown("finish", e)}
             onMouseUp={() => handleConnectorDrop("finish")}
             isConnectorDragging={isConnectorDragging}

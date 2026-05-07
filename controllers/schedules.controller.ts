@@ -125,13 +125,16 @@ export const schedulesController = {
 
       // If fields that affect scheduling logic changed, recalculate everything.
       const startDateChanged =
-        data.project_start_date &&
+        data.project_start_date !== undefined &&
         data.project_start_date !== existing.project_start_date;
+      const defaultCalendarChanged =
+        data.default_calendar_id !== undefined &&
+        data.default_calendar_id !== existing.default_calendar_id;
       const criticalThresholdChanged =
         data.critical_threshold !== undefined &&
         data.critical_threshold !== existing.critical_threshold;
 
-      if (startDateChanged || criticalThresholdChanged) {
+      if (startDateChanged || defaultCalendarChanged || criticalThresholdChanged) {
         const recalcResult = await recalculateSchedule(scheduleId);
         return apiSuccess(
           {

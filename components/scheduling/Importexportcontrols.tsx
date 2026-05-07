@@ -175,6 +175,8 @@ export function ImportExportControls({
   const [pdfThemeMode, setPdfThemeMode] = useState<"light" | "dark">("dark");
   const [pdfIncludeDetailPages, setPdfIncludeDetailPages] = useState(false);
   const pdfPreviewUrlRef = useRef<string | null>(null);
+  const pdfPreviewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const [pdfPreviewReady, setPdfPreviewReady] = useState(false);
 
   // We pull tasks from the store rather than threading them through
   // props because the export control sits inside a deeply-nested
@@ -273,20 +275,50 @@ export function ImportExportControls({
   }
 
   function replacePdfPreview(next: PdfPreviewState | null) {
-    if (pdfPreviewUrlRef.current && pdfPreviewUrlRef.current !== next?.url) {
+    if (
+      pdfPreviewUrlRef.current &&
+      pdfPreviewUrlRef.current !== next?.url &&
+      pdfPreviewUrlRef.current.startsWith("blob:")
+    ) {
       URL.revokeObjectURL(pdfPreviewUrlRef.current);
     }
     pdfPreviewUrlRef.current = next?.url ?? null;
+    setPdfPreviewReady(false);
     setPdfPreview(next);
   }
 
   useEffect(() => {
     return () => {
-      if (pdfPreviewUrlRef.current) {
+      if (pdfPreviewUrlRef.current?.startsWith("blob:")) {
         URL.revokeObjectURL(pdfPreviewUrlRef.current);
       }
     };
   }, []);
+
+  function buildPdfReportUrl(
+    taskUids: string[],
+    scope: "visible" | "selected" | "checked",
+    detailPages: boolean
+  ) {
+    const params = new URLSearchParams();
+    params.set("timescale", timescale);
+    params.set("theme", pdfThemeMode);
+    params.set("scope", scope);
+    params.set("scope_label", getScopeLabel(scope));
+    params.set("show_critical_path", showCriticalPath ? "1" : "0");
+    params.set("detail_pages", detailPages ? "1" : "0");
+    params.set("generated_at", new Date().toISOString());
+    params.set("generated_label", new Date().toLocaleString());
+    params.set("embed", "1");
+    params.set("preview_pages", scope === "visible" ? "2" : "1");
+    // Cache-buster: forces the iframe/browser to fetch fresh JS on every
+    // export dialog open so code changes appear immediately in preview.
+    params.set("_ts", Date.now().toString());
+    if (taskUids.length > 0) {
+      params.set("task_uids", taskUids.join(","));
+    }
+    return `/schedule/${projectId}/${scheduleId}/report?${params.toString()}`;
+  }
 
   /* ── API: upload preview ── */
   async function uploadPreview(nextFile: File) {
@@ -383,63 +415,17 @@ export function ImportExportControls({
     const { detailPages, modeLabel } = getPdfMode(scope, taskUids.length);
     toast.loading(
       exportFormat === "pdf"
-        ? "Generating PDF… this can take a few seconds for large schedules."
+        ? "Preparing printable report…"
         : "Preparing your export…",
       { id: "export-loading", duration: Infinity }
     );
     try {
       if (exportFormat === "pdf") {
-        const res = await api.post<Blob>(
-          `/projects/${projectId}/schedules/${scheduleId}/export`,
-          {
-            format: "pdf",
-            columns: visibleColumnFields,
-            task_uids: taskUids,
-            hours_per_day: hoursPerDay,
-            // Tell the server whether the user has the on-screen
-            // Critical Path overlay turned on. If not, the PDF should
-            // colour every bar teal — even bars that are technically
-            // critical — so the report mirrors what the user sees.
-            show_critical_path: showCriticalPath,
-            // Mirror the active theme so the PDF matches what the user
-            // sees on screen — white background when light mode is on.
-            light_mode: pdfThemeMode === "light",
-            detail_pages: detailPages,
-            timescale,
-          },
-          { timeout: 180000, responseType: "blob" }
-        );
-        const contentType = String((res.headers as any)?.["content-type"] ?? "");
-        if (!contentType.toLowerCase().includes("application/pdf")) {
-          try {
-            const text = await new Blob([res.data]).text();
-            const parsed = JSON.parse(text);
-            throw new Error(
-              parsed?.message ?? parsed?.error?.message ?? "Failed to export."
-            );
-          } catch (parseError) {
-            throw parseError instanceof Error
-              ? parseError
-              : new Error("Failed to export.");
-          }
-        }
-        // Pull the filename out of the response if the server set one,
-        // otherwise fall back to a sensible default.
-        const disposition = (res.headers as any)?.["content-disposition"] as
-          | string
-          | undefined;
-        const filenameMatch =
-          disposition && /filename="?([^"]+)"?/i.exec(disposition);
-        const filename = filenameMatch?.[1] ?? "schedule-report.pdf";
-
-        const blob = new Blob([res.data], { type: "application/pdf" });
-        const objectUrl = URL.createObjectURL(blob);
-        const viewerUrl =
-          `${objectUrl}#toolbar=0&navpanes=0&statusbar=0&scrollbar=1&view=FitH`;
+        const reportUrl = buildPdfReportUrl(taskUids, scope, detailPages);
         replacePdfPreview({
-          url: objectUrl,
-          viewerUrl,
-          filename,
+          url: reportUrl,
+          viewerUrl: reportUrl,
+          filename: `${scope === "visible" ? "primary-schedule" : "schedule-report"}.pdf`,
           rowCount: taskUids.length || visibleTaskUids.length,
           scopeLabel,
           generatedAt: new Date().toISOString(),
@@ -447,7 +433,7 @@ export function ImportExportControls({
           themeLabel: pdfThemeMode === "light" ? "Light" : "Dark",
         });
         toast.dismiss("export-loading");
-        toast.success("PDF report ready. Review it, then print or download.");
+        toast.success("Printable report ready. Review it, then print or save as PDF.");
       } else {
         const res = await api.post<ApiEnvelope<ExportResult>>(
           `/projects/${projectId}/schedules/${scheduleId}/export`,
@@ -531,43 +517,18 @@ export function ImportExportControls({
     if (!pdfPreview) return;
     setPrintingPreview(true);
     try {
-      const iframe = document.createElement("iframe");
-      iframe.style.position = "fixed";
-      iframe.style.right = "0";
-      iframe.style.bottom = "0";
-      iframe.style.width = "0";
-      iframe.style.height = "0";
-      iframe.style.border = "0";
-      iframe.src = pdfPreview.viewerUrl;
-      document.body.appendChild(iframe);
-
-      await new Promise<void>((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          resolve();
-        };
-        iframe.onload = () => setTimeout(finish, 250);
-        setTimeout(finish, 1600);
-      });
-
-      const target = iframe.contentWindow;
+      const target = pdfPreviewFrameRef.current?.contentWindow;
       if (target?.focus) target.focus();
       if (target?.print) {
         target.print();
         toast.success("Print dialog opened.");
       } else {
-        window.open(pdfPreview.url, "_blank", "noopener,noreferrer");
-        toast.message("Opened the report in a new tab for printing.");
+        window.open(pdfPreview.viewerUrl, "_blank", "noopener,noreferrer");
+        toast.message("Opened the printable report in a new tab.");
       }
-
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 15000);
     } catch {
-      window.open(pdfPreview.url, "_blank", "noopener,noreferrer");
-      toast.message("Opened the report in a new tab for printing.");
+      window.open(pdfPreview.viewerUrl, "_blank", "noopener,noreferrer");
+      toast.message("Opened the printable report in a new tab.");
     } finally {
       setPrintingPreview(false);
     }
@@ -579,8 +540,8 @@ export function ImportExportControls({
 
   function downloadPdfPreview() {
     if (!pdfPreview) return;
-    openDownload(pdfPreview.url, pdfPreview.filename);
-    toast.success("PDF download started.", {
+    void handlePrintPreview();
+    toast.message("Choose “Save as PDF” in the print dialog.", {
       id: "pdf-download",
     });
   }
@@ -624,7 +585,7 @@ export function ImportExportControls({
                     PDF Report Preview
                   </div>
                   <div className="mt-0.5 text-xs" style={{ color: "var(--text-tertiary)" }}>
-                    Review the report, then print or download the PDF.
+                    Review the report, then print or save it as PDF.
                   </div>
                 </div>
               </div>
@@ -637,7 +598,7 @@ export function ImportExportControls({
                 <button
                   type="button"
                   onClick={handlePrintPreview}
-                  disabled={printingPreview}
+                  disabled={printingPreview || !pdfPreviewReady}
                   className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
                 >
                   {printingPreview ? (
@@ -650,6 +611,7 @@ export function ImportExportControls({
                 <button
                   type="button"
                   onClick={downloadPdfPreview}
+                  disabled={printingPreview || !pdfPreviewReady}
                   className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
                   style={{
                     background: "var(--brand-teal)",
@@ -657,7 +619,7 @@ export function ImportExportControls({
                   }}
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Download as PDF
+                  Save as PDF
                 </button>
                 <button
                   type="button"
@@ -685,49 +647,13 @@ export function ImportExportControls({
               </div>
               <div className="min-h-0 flex-1 bg-white">
                 <iframe
-                  title="PDF report preview"
+                  ref={pdfPreviewFrameRef}
+                  title="Printable report preview"
                   src={pdfPreview.viewerUrl}
                   className="h-full w-full"
                   style={{ border: 0 }}
+                  onLoad={() => setPdfPreviewReady(true)}
                 />
-              </div>
-              <div
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
-                style={{
-                  borderTop: "1px solid var(--border-subtle)",
-                  background: "var(--bg-sidebar)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <span>
-                  {pdfPreview.modeLabel === "Overview only"
-                    ? "Compact report for the chosen task set."
-                    : "Full schedule overview first, followed by time-sliced project sheets."}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handlePrintPreview}
-                    disabled={printingPreview}
-                    className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
-                  >
-                    {printingPreview ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <FileText className="h-3.5 w-3.5" />
-                    )}
-                    Print
-                  </button>
-                  <button
-                    type="button"
-                    onClick={downloadPdfPreview}
-                    className="scheduler-toolbar-btn scheduler-toolbar-btn-primary"
-                    style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download as PDF
-                  </button>
-                </div>
               </div>
             </div>
           </div>
@@ -968,7 +894,7 @@ export function ImportExportControls({
                   }}
                 >
                   {exportFormat === "pdf"
-                    ? "PDF export opens a preview first. From there, the user can print or download the final file."
+                    ? "PDF export opens a printable HTML report first. From there, use Print or Save as PDF."
                     : "Excel, CSV, and JSON exports download directly after the file is generated."}
                 </div>
 

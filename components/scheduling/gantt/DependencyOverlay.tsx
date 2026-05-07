@@ -42,6 +42,9 @@ interface DependencyOverlayProps {
   connectorDrag?: ConnectorDragState | null;
   /** Ref to Gantt body for coordinate conversion */
   ganttBodyRef?: React.RefObject<HTMLDivElement | null>;
+  rowHeight?: number;
+  barHeight?: number;
+  barTopOffset?: number;
 }
 
 interface Point {
@@ -62,18 +65,30 @@ export function DependencyOverlay({
   showCriticalPath = false,
   connectorDrag,
   ganttBodyRef,
+  rowHeight = ROW_HEIGHT,
+  barHeight = BAR_HEIGHT,
+  barTopOffset = BAR_TOP_OFFSET,
 }: DependencyOverlayProps) {
   const paths = useMemo(() => {
     const result: DepPathWithDep[] = [];
     for (const dep of dependencies) {
-      const path = computeDepPath(dep, taskMap, dateRange, pxPerDay, rowIndexMap);
+      const path = computeDepPath(
+        dep,
+        taskMap,
+        dateRange,
+        pxPerDay,
+        rowIndexMap,
+        rowHeight,
+        barHeight,
+        barTopOffset
+      );
       // path is already guarded by the if — the null as never arm was unreachable.
       if (path) {
         result.push({ dep, ...path });
       }
     }
     return result;
-  }, [dependencies, taskMap, dateRange, pxPerDay, rowIndexMap]);
+  }, [dependencies, taskMap, dateRange, pxPerDay, rowIndexMap, rowHeight, barHeight, barTopOffset]);
 
   if (paths.length === 0 && !connectorDrag) return null;
 
@@ -200,7 +215,10 @@ function computeDepPath(
   taskMap: Map<string, Task>,
   dateRange: GanttDateRange,
   pxPerDay: number,
-  rowIndexMap: Map<string, number>
+  rowIndexMap: Map<string, number>,
+  rowHeight: number,
+  barHeight: number,
+  barTopOffset: number
 ): DepPath | null {
   const pred = taskMap.get(dep.predecessor_task_uid);
   const succ = taskMap.get(dep.successor_task_uid);
@@ -216,8 +234,8 @@ function computeDepPath(
   const succStart = succ.start_at ? dateToX(new Date(succ.start_at), dateRange.refStart, pxPerDay) : 0;
   const succFinish = succ.finish_at ? dateToX(new Date(succ.finish_at), dateRange.refStart, pxPerDay) : succStart;
 
-  const predCenterY = predIdx * ROW_HEIGHT + BAR_TOP_OFFSET + BAR_HEIGHT / 2;
-  const succCenterY = succIdx * ROW_HEIGHT + BAR_TOP_OFFSET + BAR_HEIGHT / 2;
+  const predCenterY = predIdx * rowHeight + barTopOffset + barHeight / 2;
+  const succCenterY = succIdx * rowHeight + barTopOffset + barHeight / 2;
 
   let from: Point;
   let to: Point;
@@ -248,7 +266,13 @@ function computeDepPath(
       return null;
   }
 
-  const pathData = buildElbowPath(from, to, dep.link_type, isStartTarget);
+  const pathData = buildElbowPath(
+    from,
+    to,
+    dep.link_type,
+    isStartTarget,
+    rowHeight
+  );
 
   return {
     pathData,
@@ -271,7 +295,8 @@ function buildElbowPath(
   from: Point,
   to: Point,
   linkType: string,
-  isStartTarget: boolean
+  isStartTarget: boolean,
+  rowHeight: number
 ): string {
   const exitsRight = linkType === "FS" || linkType === "FF";
   const entersLeft = isStartTarget;
@@ -291,8 +316,8 @@ function buildElbowPath(
   // Complex case: need to route around (go above or below)
   const goDown = from.y <= to.y;
   const detourY = goDown
-    ? Math.max(from.y, to.y) + ROW_HEIGHT * 0.6
-    : Math.min(from.y, to.y) - ROW_HEIGHT * 0.6;
+    ? Math.max(from.y, to.y) + rowHeight * 0.6
+    : Math.min(from.y, to.y) - rowHeight * 0.6;
 
   return [
     `M ${from.x} ${from.y}`,

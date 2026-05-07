@@ -86,7 +86,11 @@ export function CalendarManagerPanel({
       null,
     [calendars, defaultScheduleCalendar, selectedId]
   );
-  const [draft, setDraft] = useState<CalendarDraft>(() => toDraft(selectedCalendar));
+  const selectedCalendarDraft = useMemo(
+    () => toDraft(selectedCalendar),
+    [selectedCalendar]
+  );
+  const [draft, setDraft] = useState<CalendarDraft>(() => selectedCalendarDraft);
   const [holidayDate, setHolidayDate] = useState("");
   const [holidayLabel, setHolidayLabel] = useState("");
   const [exceptionDate, setExceptionDate] = useState("");
@@ -116,16 +120,41 @@ export function CalendarManagerPanel({
   }, [defaultScheduleCalendar, hasManualSelection, selectedId]);
 
   useEffect(() => {
-    setDraft(toDraft(selectedCalendar));
-  }, [selectedCalendar]);
+    setDraft(selectedCalendarDraft);
+  }, [selectedCalendarDraft]);
 
   const saveDisabled = !selectedCalendar || updateCalendar.isPending;
   const isScheduleDefault = selectedCalendar?.id === scheduleDefaultCalendarId;
-  const isDefault = isScheduleDefault || selectedCalendar?.is_default;
+  const isProjectDefault = !!selectedCalendar?.is_default;
+  const isDefault = isScheduleDefault || isProjectDefault;
   const editingNonDefaultScheduleCalendar =
     !!selectedCalendar &&
     !!defaultScheduleCalendar &&
     selectedCalendar.id !== defaultScheduleCalendar.id;
+  const hasUnsavedChanges = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(selectedCalendarDraft),
+    [draft, selectedCalendarDraft]
+  );
+
+  const handleUseForSchedule = () => {
+    if (!selectedCalendar) return;
+    const applyDefault = () => onSetScheduleDefault(selectedCalendar.id);
+
+    if (!hasUnsavedChanges) {
+      applyDefault();
+      return;
+    }
+
+    updateCalendar.mutate(
+      { calendarId: selectedCalendar.id, patch: draft },
+      {
+        onSuccess: () => {
+          onCalendarSaved?.();
+          applyDefault();
+        },
+      }
+    );
+  };
 
   return (
     <aside
@@ -173,7 +202,8 @@ export function CalendarManagerPanel({
             <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
               {calendars.map((cal) => {
                 const active = cal.id === selectedCalendar?.id;
-                const def = cal.id === scheduleDefaultCalendarId || cal.is_default;
+                const scheduleDef = cal.id === scheduleDefaultCalendarId;
+                const projectDef = !scheduleDef && cal.is_default;
                 return (
                   <button
                     key={cal.id}
@@ -192,9 +222,14 @@ export function CalendarManagerPanel({
                       <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r bg-[var(--color-primary,#2DBDB6)]" />
                     )}
                     <span className="flex-1 truncate pl-1">{cal.name}</span>
-                    {def && (
+                    {scheduleDef && (
                       <span className="shrink-0 rounded-sm bg-[var(--color-primary,#2DBDB6)]/20 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-[var(--color-primary,#2DBDB6)]">
-                        Default
+                        In Use
+                      </span>
+                    )}
+                    {projectDef && (
+                      <span className="shrink-0 rounded-sm bg-[var(--sched-hover)] px-1 py-px text-[9px] font-bold uppercase tracking-wide text-[var(--sched-text-subtle)]">
+                        Project
                       </span>
                     )}
                   </button>
@@ -241,14 +276,14 @@ export function CalendarManagerPanel({
               />
             </button>
             {selectedCalendar && (
-              <span className="text-[11px] text-[var(--sched-text-muted)]">
-                Editing:{" "}
-                <span className="font-semibold text-[var(--sched-text)]">
-                  {selectedCalendar.name}
-                </span>
+                <span className="text-[11px] text-[var(--sched-text-muted)]">
+                  Editing:{" "}
+                  <span className="font-semibold text-[var(--sched-text)]">
+                    {selectedCalendar.name}
+                  </span>
                 {isScheduleDefault && (
                   <span className="ml-2 rounded-sm bg-[var(--color-primary,#2DBDB6)]/20 px-1 py-px text-[9px] font-bold uppercase text-[var(--color-primary,#2DBDB6)]">
-                    Schedule Default
+                    In Use
                   </span>
                 )}
               </span>
@@ -574,11 +609,15 @@ export function CalendarManagerPanel({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSetScheduleDefault(selectedCalendar.id)}
-                  disabled={isDefault}
+                  onClick={handleUseForSchedule}
+                  disabled={!selectedCalendar || isScheduleDefault || updateCalendar.isPending}
                   className="scheduler-btn scheduler-input h-8 rounded-md px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  Set as Default
+                  {isScheduleDefault
+                    ? "In Use for This Schedule"
+                    : hasUnsavedChanges
+                    ? "Save + Use for This Schedule"
+                    : "Use for This Schedule"}
                 </button>
                 <button
                   type="button"

@@ -1405,13 +1405,22 @@ export function SchedulingWorkspace({
 
   const dateRangeTasks = useMemo(
     () => [
-      ...tasks,
-      ...(baselineSnapshot?.tasks ?? []).map((baselineTask) => ({
-        start_at: baselineTask.baseline_start,
-        finish_at: baselineTask.baseline_finish,
+      ...flatRows.map((row) => ({
+        start_at: row.task.start_at,
+        finish_at: row.task.finish_at,
       })),
+      ...(showBaseline
+        ? (baselineSnapshot?.tasks ?? [])
+            .filter((baselineTask) =>
+              flatRows.some((row) => row.task.task_uid === baselineTask.task_uid)
+            )
+            .map((baselineTask) => ({
+              start_at: baselineTask.baseline_start,
+              finish_at: baselineTask.baseline_finish,
+            }))
+        : []),
     ],
-    [tasks, baselineSnapshot]
+    [flatRows, baselineSnapshot, showBaseline]
   );
 
   const dateRange = useMemo(
