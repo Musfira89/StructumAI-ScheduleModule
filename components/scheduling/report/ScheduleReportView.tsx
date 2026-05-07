@@ -21,8 +21,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const REPORT_ROW_HEIGHT = 34;
 const REPORT_BAR_HEIGHT = 22;
 const REPORT_BAR_TOP_OFFSET = 6;
-const FIRST_PAGE_ROWS = 28;
-const CONTINUATION_PAGE_ROWS = 30;
+const FIRST_PAGE_ROWS = 30;
+const CONTINUATION_PAGE_ROWS = 32;
+const REPORT_RIGHT_LABEL_BUFFER = 240;
 
 // Minimum table column width used in print CSS (matches tableWidth lower bound)
 const PRINT_TABLE_WIDTH = 292;
@@ -126,17 +127,31 @@ function formatRangeLabel(start: Date, end: Date) {
   return `${startLabel} - ${endLabel}`;
 }
 
+function getReportDrawableWidth(ganttWidth: number) {
+  return Math.max(420, ganttWidth - REPORT_RIGHT_LABEL_BUFFER);
+}
+
 function computeOverviewRange(
   tasks: Task[],
   scheduleStart: string,
   ganttWidth: number,
   timescale: TimescaleLevel
 ): ComputedRange {
-  const pxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
-  const dateRange = computeDateRange(new Date(scheduleStart), tasks, pxPerDay);
+  const basePxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
+  const dateRange = computeDateRange(new Date(scheduleStart), tasks, basePxPerDay);
+  const totalDays = Math.max(
+    1,
+    Math.ceil((dateRange.refEnd.getTime() - dateRange.refStart.getTime()) / DAY_MS)
+  );
+  const drawableWidth = getReportDrawableWidth(ganttWidth);
+  const pxPerDay = drawableWidth / totalDays;
   return {
     pxPerDay,
-    dateRange,
+    dateRange: {
+      refStart: dateRange.refStart,
+      refEnd: dateRange.refEnd,
+      totalWidth: Math.ceil(drawableWidth),
+    },
   };
 }
 
@@ -151,7 +166,8 @@ function computeWindowRange(
   const refEnd = new Date(end);
   refEnd.setHours(23, 59, 59, 999);
   const totalDays = Math.max(1, Math.ceil((refEnd.getTime() - refStart.getTime()) / DAY_MS));
-  const pxPerDay = ganttWidth / totalDays;
+  const drawableWidth = getReportDrawableWidth(ganttWidth);
+  const pxPerDay = drawableWidth / totalDays;
   const totalWidth = Math.ceil(totalDays * pxPerDay);
   return {
     pxPerDay,
@@ -566,7 +582,10 @@ export function ScheduleReportView({
       {pages.map((page, pageIndex) => {
         const rowIndexMap = buildRowIndexMap(page.rows);
         const totalHeight = page.rows.length * REPORT_ROW_HEIGHT;
-        const reportCanvasWidth = Math.max(page.dateRange.totalWidth, ganttWidth) + 2;
+        const reportCanvasWidth = Math.max(
+          page.dateRange.totalWidth + REPORT_RIGHT_LABEL_BUFFER,
+          ganttWidth
+        ) + 2;
         const renderDateRange = {
           ...page.dateRange,
           totalWidth: reportCanvasWidth,
@@ -745,11 +764,15 @@ export function ScheduleReportView({
               <div
                 className="schedule-report-gantt-side"
                 style={{
-                  overflow: "hidden",
+                  overflowX: embedded ? "auto" : "hidden",
+                  overflowY: "hidden",
                   background: "var(--bg-grid)",
                 }}
               >
-                <div className="scheduler-gantt-header">
+                <div
+                  className="scheduler-gantt-header"
+                  style={{ width: reportCanvasWidth, minWidth: reportCanvasWidth }}
+                >
                   <GanttTimescaleHeader
                     dateRange={renderDateRange}
                     zoom={page.timescale}
@@ -763,10 +786,12 @@ export function ScheduleReportView({
                   className="scheduler-gantt-body"
                   style={{
                     position: "relative",
+                    width: reportCanvasWidth,
                     height: totalHeight,
                     // In print the flex layout stretches this container,
                     // so min-height lets it fill the remaining page height.
                     minHeight: totalHeight,
+                    minWidth: reportCanvasWidth,
                     overflow: "hidden",
                     background: "var(--bg-editor)",
                   }}
