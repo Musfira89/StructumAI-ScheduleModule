@@ -112,10 +112,31 @@ export function computeDateRange(
       : new Date(projectStart);
 
   // Zoom-aware padding: the more zoomed out, the less empty space matters.
-  // pxPerDay: day=38, week=17, month=4, quarter=1.5
+  // For month / quarter views we keep the left edge tight to the first
+  // relevant month/quarter, but extend the right edge to the end of that
+  // calendar year so the later months remain visible in the strategic views
+  // and their matching report exports.
   let leadInDays: number;
   let trailingDays: number;
   let minRangeDays: number;
+  const isMonthView = pxPerDay >= 3 && pxPerDay < 12;
+  const isQuarterView = pxPerDay < 3;
+
+  if (isMonthView || isQuarterView) {
+    const refStart = new Date(minDate);
+    if (isQuarterView) {
+      const quarterStartMonth = Math.floor(refStart.getMonth() / 3) * 3;
+      refStart.setMonth(quarterStartMonth, 1);
+    } else {
+      refStart.setDate(1);
+    }
+    refStart.setHours(0, 0, 0, 0);
+
+    const refEnd = new Date(maxDate.getFullYear(), 11, 31, 23, 59, 59, 999);
+    const totalWidth = dateToX(refEnd, refStart, pxPerDay);
+
+    return { refStart, refEnd, totalWidth };
+  }
 
   if (pxPerDay >= 30) {
     // Day view — tight padding, tasks should fill the viewport

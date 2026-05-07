@@ -19,6 +19,7 @@ interface UIState {
   timescale: TimescaleLevel;
   showCriticalPath: boolean;
   showCriticalOnly: boolean;
+  showTodayLine: boolean;
   ganttScrollLeft: number;
 
   // Scroll sync
@@ -54,6 +55,7 @@ interface UIState {
   setTimescale: (level: TimescaleLevel) => void;
   toggleCriticalPath: () => void;
   toggleCriticalOnly: () => void;
+  toggleTodayLine: () => void;
   setGanttScrollLeft: (left: number) => void;
   setScrollTop: (top: number) => void;
   /** Toggle the expand/collapse state of a summary task */
@@ -85,6 +87,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   timescale: "week",
   showCriticalPath: true,
   showCriticalOnly: false,
+  showTodayLine: true,
   ganttScrollLeft: 0,
   scrollTop: 0,
   collapsedTasks: new Set<string>(),
@@ -122,6 +125,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   setTimescale: (level) => set({ timescale: level }),
   toggleCriticalPath: () => set((s) => ({ showCriticalPath: !s.showCriticalPath })),
   toggleCriticalOnly: () => set((s) => ({ showCriticalOnly: !s.showCriticalOnly })),
+  toggleTodayLine: () => set((s) => ({ showTodayLine: !s.showTodayLine })),
   setGanttScrollLeft: (left) => set({ ganttScrollLeft: left }),
   setScrollTop: (top) => set({ scrollTop: top }),
 

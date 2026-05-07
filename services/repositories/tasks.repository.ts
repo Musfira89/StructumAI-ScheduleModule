@@ -1,5 +1,5 @@
 import type { Task, TaskCreate, TaskUpdate } from "@/types";
-import { mapTask, queryDb } from "./repo-db";
+import { mapTask, queryDb, withTransaction } from "./repo-db";
 
 type CreateInput = TaskCreate & {
   display_id: number;
@@ -367,22 +367,42 @@ export const tasksRepository = {
   },
 
   async renumberDisplayIds(scheduleId: string): Promise<void> {
-    await queryDb(
-      `
-        WITH ordered AS (
-          SELECT
-            task_uid,
-            ROW_NUMBER() OVER (ORDER BY sort_order ASC) AS next_display_id
-          FROM tasks
-          WHERE schedule_id = $1
-            AND archived_at IS NULL
-        )
-        UPDATE tasks AS t
-        SET display_id = ordered.next_display_id
-        FROM ordered
-        WHERE t.task_uid = ordered.task_uid
-      `,
-      [scheduleId]
-    );
+    await withTransaction(async (client) => {
+      await client.query(
+        `
+          WITH ordered AS (
+            SELECT
+              task_uid,
+              ROW_NUMBER() OVER (ORDER BY sort_order ASC) AS next_display_id
+            FROM tasks
+            WHERE schedule_id = $1
+              AND archived_at IS NULL
+          )
+          UPDATE tasks AS t
+          SET display_id = -ordered.next_display_id
+          FROM ordered
+          WHERE t.task_uid = ordered.task_uid
+        `,
+        [scheduleId]
+      );
+
+      await client.query(
+        `
+          WITH ordered AS (
+            SELECT
+              task_uid,
+              ROW_NUMBER() OVER (ORDER BY sort_order ASC) AS next_display_id
+            FROM tasks
+            WHERE schedule_id = $1
+              AND archived_at IS NULL
+          )
+          UPDATE tasks AS t
+          SET display_id = ordered.next_display_id
+          FROM ordered
+          WHERE t.task_uid = ordered.task_uid
+        `,
+        [scheduleId]
+      );
+    });
   },
 };

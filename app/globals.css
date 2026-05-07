@@ -148,6 +148,7 @@
      --color-warning: #ECC94B;
      --color-error:   #F56565;
      --color-info:    #63B3ED;
+     --danger-solid-fg: #FFFFFF;
    
      /* ── Toolbar ── */
      --toolbar-bg:         var(--bg-sidebar);
@@ -181,6 +182,19 @@
      --sched-critical-tint:  rgba(245,101,101,0.13);
      --sched-shadow:         0 12px 40px rgba(0,0,0,0.45);
      --sched-shadow-soft:    0 6px 20px rgba(0,0,0,0.30);
+     --schedule-card-hover-bg: var(--bg-panel);
+     --schedule-card-hover-border: var(--border-strong);
+     --schedule-card-hover-shadow: var(--sched-shadow-soft);
+     --schedule-card-hover-transform: translateY(-1px);
+     --schedule-card-accent-opacity: 1;
+     --schedule-card-bg: var(--bg-sidebar);
+     --schedule-card-border: var(--border-default);
+     --schedule-card-open-bg-hover: var(--brand-teal);
+     --schedule-card-open-color-hover: #0A1A1A;
+     --schedule-card-open-border-hover: var(--brand-teal);
+     --schedule-card-open-bg: rgba(45,189,182,0.10);
+     --schedule-card-open-color: var(--brand-teal);
+     --schedule-card-open-border: rgba(45,189,182,0.20);
      /* Non-working day column stripes (repeating-linear-gradient in Schedulingworkspace) */
      --gantt-nonworking-a:   rgba(15,23,42,0.58);
      --gantt-nonworking-b:   rgba(15,23,42,0.34);
@@ -282,6 +296,7 @@
      --color-warning: #D97706;
      --color-error:   #DC2626;
      --color-info:    #2563EB;
+     --danger-solid-fg: #111827;
 
      /* ── Toolbar ── */
      --toolbar-bg:         var(--bg-sidebar);
@@ -314,6 +329,19 @@
      --sched-critical-tint:  rgba(220,38,38,0.07);
      --sched-shadow:         0 12px 40px rgba(0,0,0,0.10);
      --sched-shadow-soft:    0 4px 16px rgba(0,0,0,0.07);
+     --schedule-card-bg: #FFFFFF;
+     --schedule-card-border: var(--border-default);
+     --schedule-card-hover-bg: var(--bg-sidebar);
+     --schedule-card-hover-border: var(--border-default);
+     --schedule-card-hover-shadow: none;
+     --schedule-card-hover-transform: none;
+     --schedule-card-accent-opacity: 0;
+     --schedule-card-open-bg: var(--brand-teal);
+     --schedule-card-open-color: #0A1A1A;
+     --schedule-card-open-border: var(--brand-teal);
+     --schedule-card-open-bg-hover: var(--brand-teal);
+     --schedule-card-open-color-hover: #0A1A1A;
+     --schedule-card-open-border-hover: var(--brand-teal);
      /* Non-working day columns — very subtle on white */
      --color-nonworking:     rgba(0,0,0,0.05);
      --gantt-nonworking:     rgba(0,0,0,0.05);

@@ -106,6 +106,7 @@ import {
   dateToX,
   generateNonWorkingColumns,
 } from "@/lib/gantt/timescale";
+import { parsePredecessorString } from "@/lib/scheduling";
 
 const TaskDetailsPanel = dynamic(
   () => import("./TaskDetailsPanel").then((mod) => mod.TaskDetailsPanel),
@@ -530,6 +531,8 @@ export function SchedulingWorkspace({
   const toggleCriticalPath = useUIStore((s) => s.toggleCriticalPath);
   const showCriticalOnly = useUIStore((s) => s.showCriticalOnly);
   const toggleCriticalOnly = useUIStore((s) => s.toggleCriticalOnly);
+  const showTodayLine = useUIStore((s) => s.showTodayLine);
+  const toggleTodayLine = useUIStore((s) => s.toggleTodayLine);
   const pushUndo = useUIStore((s) => s.pushUndo);
   const undo = useUIStore((s) => s.undo);
   const redo = useUIStore((s) => s.redo);
@@ -1235,13 +1238,12 @@ export function SchedulingWorkspace({
 
   const commitEdit = useCallback(
     (taskUid: string, field: ColumnField, rawValue: string) => {
-      setEditing(null);
-
       // Snapshot for undo
       const task = taskMap.get(taskUid);
 
       switch (field) {
         case "name":
+          setEditing(null);
           if (task) {
             pushUndo({
               type: "edit",
@@ -1258,6 +1260,7 @@ export function SchedulingWorkspace({
         case "duration": {
           const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
+          setEditing(null);
           if (task) {
             pushUndo({
               type: "edit",
@@ -1275,6 +1278,7 @@ export function SchedulingWorkspace({
         case "start": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
+          setEditing(null);
           if (task) {
             pushUndo({
               type: "edit",
@@ -1302,6 +1306,7 @@ export function SchedulingWorkspace({
         case "finish": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
+          setEditing(null);
           if (date) {
             toast.warning("Finish constraint applied", {
               description:
@@ -1321,6 +1326,7 @@ export function SchedulingWorkspace({
         case "deadline": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { deadline: date ? date.toISOString() : null },
@@ -1330,6 +1336,7 @@ export function SchedulingWorkspace({
         case "actual_start": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { actual_start: date ? date.toISOString() : null },
@@ -1339,6 +1346,7 @@ export function SchedulingWorkspace({
         case "actual_finish": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { actual_finish: date ? date.toISOString() : null },
@@ -1348,18 +1356,56 @@ export function SchedulingWorkspace({
         case "remaining_duration": {
           const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { remaining_minutes: minutes },
           });
           break;
         }
-        case "predecessors":
+        case "predecessors": {
+          const trimmed = rawValue.trim();
+          const parsed = trimmed
+            ? parsePredecessorString(trimmed)
+            : { predecessors: [], errors: [] as string[] };
+          if (parsed.errors.length > 0) {
+            toast.error("Invalid predecessor format", {
+              description: parsed.errors[0],
+            });
+            return;
+          }
+          if (task) {
+            const selfPred = parsed.predecessors.find(
+              (pred) => pred.display_id === task.display_id
+            );
+            if (selfPred) {
+              toast.error("A task cannot depend on itself", {
+                description: `Task ${task.display_id} cannot be its own predecessor.`,
+              });
+              return;
+            }
+          }
+          const missingPred = parsed.predecessors.find(
+            (pred) =>
+              !tasks.some(
+                (candidate) =>
+                  !candidate.archived_at && candidate.display_id === pred.display_id
+              )
+          );
+          if (missingPred) {
+            toast.error("Predecessor task not found", {
+              description: `Task ID ${missingPred.display_id} does not exist in this schedule.`,
+            });
+            return;
+          }
+          setEditing(null);
           updatePredsMutation.mutate({ taskUid, predecessors: rawValue });
           break;
+        }
         case "percent_complete": {
           const n = Number(rawValue.replace("%", ""));
           if (isNaN(n)) return;
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { percent_complete: Math.max(0, Math.min(100, n)) },
@@ -1373,6 +1419,7 @@ export function SchedulingWorkspace({
         case "level_floor":
         case "work_package":
         case "responsible_company":
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { [field]: rawValue.trim() || null } as TaskUpdate,
@@ -1381,6 +1428,7 @@ export function SchedulingWorkspace({
         case "is_long_lead":
         case "is_permit_inspection":
         case "weekend_work_override":
+          setEditing(null);
           updateTaskMutation.mutate({
             taskUid,
             patch: { [field]: parseBooleanEdit(rawValue) } as TaskUpdate,
@@ -1396,7 +1444,7 @@ export function SchedulingWorkspace({
           break;
       }
     },
-    [updateTaskMutation, updatePredsMutation, effectiveHoursPerDay, taskMap, pushUndo]
+    [updateTaskMutation, updatePredsMutation, effectiveHoursPerDay, taskMap, tasks, pushUndo]
   );
 
   // ── Gantt date range ───────────────────────────────────────
@@ -2671,6 +2719,16 @@ export function SchedulingWorkspace({
                   >
                     {showBaseline ? "Hide Baseline" : "Show Baseline"}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toggleTodayLine();
+                      setMoreMenuOpen(false);
+                    }}
+                    className="scheduler-menu-item"
+                  >
+                    {showTodayLine ? "Hide Today Line" : "Show Today Line"}
+                  </button>
                   <div style={{ height: 1, background: "var(--border-subtle)", margin: "4px 0" }} />
                   <button
                     type="button"
@@ -3307,7 +3365,7 @@ export function SchedulingWorkspace({
               ))}
 
               {/* Today line */}
-              {todayX > 0 && todayX < ganttCanvasWidth && (
+              {showTodayLine && todayX > 0 && todayX < ganttCanvasWidth && (
                 <div
                   className="absolute top-0 z-20 pointer-events-none"
                   style={{
@@ -4072,7 +4130,12 @@ function ConfirmDialog({
           <button
             type="button"
             onClick={onConfirm}
-            className="scheduler-toolbar-btn h-9 border border-red-400/30 bg-red-500/12 px-4 text-red-200 hover:bg-red-500/18"
+            className="scheduler-toolbar-btn scheduler-btn-danger h-9 px-4"
+            style={{
+              background: "rgba(220,38,38,0.12)",
+              borderColor: "rgba(220,38,38,0.32)",
+              color: "var(--color-error)",
+            }}
             disabled={busy}
           >
             {busy ? "Working..." : confirmLabel}

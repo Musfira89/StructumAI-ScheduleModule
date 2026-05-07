@@ -133,6 +133,27 @@ function computeOverviewRange(
     }
   }
 
+  if (timescale === "month" || timescale === "quarter") {
+    const refStart = new Date(min);
+    if (timescale === "quarter") {
+      const quarterStartMonth = Math.floor(refStart.getMonth() / 3) * 3;
+      refStart.setMonth(quarterStartMonth, 1);
+    } else {
+      refStart.setDate(1);
+    }
+    refStart.setHours(0, 0, 0, 0);
+
+    const refEnd = new Date(max.getFullYear(), 11, 31, 23, 59, 59, 999);
+    const totalDays = Math.max(1, Math.ceil((refEnd.getTime() - refStart.getTime()) / DAY_MS));
+    const pxPerDay = ganttWidth / totalDays;
+    const totalWidth = Math.ceil(totalDays * pxPerDay);
+
+    return {
+      pxPerDay,
+      dateRange: { refStart, refEnd, totalWidth },
+    };
+  }
+
   let leadInDays = 1;
   let trailingDays = 5;
   let minRangeDays = 14;
@@ -140,12 +161,6 @@ function computeOverviewRange(
   if (timescale === "week") {
     trailingDays = 7;
     minRangeDays = 28;
-  } else if (timescale === "month") {
-    trailingDays = 14;
-    minRangeDays = 60;
-  } else if (timescale === "quarter") {
-    trailingDays = 21;
-    minRangeDays = 90;
   }
 
   const refStart = new Date(min);

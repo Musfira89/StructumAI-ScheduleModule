@@ -81,10 +81,12 @@ export const tasksController = {
       const freshTask = (await tasksRepository.findByUid(task.task_uid)) ?? task;
       const recalcResult = await recalculateFromTask(freshTask.task_uid);
       const updatedDeps = await dependenciesRepository.findBySchedule(scheduleId);
+      const updatedTasks = await tasksRepository.findBySchedule(scheduleId);
 
       return apiCreated(
         {
           task: freshTask,
+          tasks: updatedTasks,
           patches: recalcResult.patches,
           dependencies: updatedDeps,
           affected_task_uids: recalcResult.affectedTaskUids,
@@ -194,10 +196,14 @@ export const tasksController = {
         ? await recalculateSchedule(scheduleId)
         : await recalculateFromTask(taskUid);
       const updatedDeps = await dependenciesRepository.findBySchedule(scheduleId);
+      const updatedTasks = parentChanged
+        ? await tasksRepository.findBySchedule(scheduleId)
+        : undefined;
 
       return apiSuccess(
         {
           task: updated,
+          tasks: updatedTasks,
           patches: recalcResult.patches,
           dependencies: updatedDeps,
           affected_task_uids: recalcResult.affectedTaskUids,
@@ -248,11 +254,13 @@ export const tasksController = {
 
       const recalcResult = await recalculateSchedule(scheduleId);
       const updatedDeps = await dependenciesRepository.findBySchedule(scheduleId);
+      const updatedTasks = await tasksRepository.findBySchedule(scheduleId);
 
       return apiSuccess(
         {
           task_uid: taskUid,
           deleted_task_uids: archivedTaskUids,
+          tasks: updatedTasks,
           patches: recalcResult.patches,
           dependencies: updatedDeps,
           affected_task_uids: recalcResult.affectedTaskUids,
@@ -305,10 +313,12 @@ export const tasksController = {
 
       const recalcResult = await recalculateSchedule(scheduleId);
       const updatedDeps = await dependenciesRepository.findBySchedule(scheduleId);
+      const updatedTasks = await tasksRepository.findBySchedule(scheduleId);
 
       return apiSuccess(
         {
           deleted_task_uids: allArchived,
+          tasks: updatedTasks,
           patches: recalcResult.patches,
           dependencies: updatedDeps,
           affected_task_uids: recalcResult.affectedTaskUids,

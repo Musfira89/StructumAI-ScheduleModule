@@ -832,7 +832,7 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
                 className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors"
                 style={{
                   background: "var(--color-error)",
-                  color: "#fff",
+                  color: "var(--danger-solid-fg)",
                 }}
                 onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.9")}
                 onMouseLeave={(e) => (e.currentTarget.style.opacity = "1")}
@@ -901,7 +901,10 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
                 onClick={() => void executeBulkDelete()}
                 disabled={deleteScheduleMutation.isPending}
                 className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
-                style={{ background: "var(--color-error)", color: "#fff" }}
+                style={{
+                  background: "var(--color-error)",
+                  color: "var(--danger-solid-fg)",
+                }}
               >
                 {deleteScheduleMutation.isPending ? (
                   <span className="inline-flex items-center gap-2">
@@ -975,7 +978,7 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
                 className="h-9 px-4 rounded-lg text-sm font-semibold transition-colors disabled:opacity-50"
                 style={{
                   background: "var(--color-error)",
-                  color: "#fff",
+                  color: "var(--danger-solid-fg)",
                 }}
               >
                 {deleteAllSchedulesMutation.isPending ? (
@@ -1029,17 +1032,21 @@ function ScheduleCard({
         background: isSelected
           ? "rgba(45,189,182,0.08)"
           : hovered
-          ? "var(--bg-panel)"
-          : "var(--bg-sidebar)",
+          ? "var(--schedule-card-hover-bg, var(--bg-panel))"
+          : "var(--schedule-card-bg, var(--bg-sidebar))",
         border: `1px solid ${
           isSelected
             ? "var(--brand-teal)"
             : hovered
-            ? "var(--border-strong)"
-            : "var(--border-default)"
+            ? "var(--schedule-card-hover-border, var(--border-strong))"
+            : "var(--schedule-card-border, var(--border-default))"
         }`,
-        boxShadow: hovered ? "var(--sched-shadow-soft)" : "none",
-        transform: hovered ? "translateY(-1px)" : "none",
+        boxShadow: hovered
+          ? "var(--schedule-card-hover-shadow, var(--sched-shadow-soft))"
+          : "none",
+        transform: hovered
+          ? "var(--schedule-card-hover-transform, translateY(-1px))"
+          : "none",
       }}
       onMouseEnter={() => {
         setHovered(true);
@@ -1082,7 +1089,7 @@ function ScheduleCard({
         className="h-0.5 w-full transition-opacity duration-150"
         style={{
           background: "linear-gradient(90deg, var(--brand-teal), var(--brand-teal-muted))",
-          opacity: hovered ? 1 : 0,
+          opacity: hovered ? "var(--schedule-card-accent-opacity, 1)" : 0,
         }}
       />
 
@@ -1192,10 +1199,16 @@ function ScheduleCard({
           onFocus={onPrefetch}
           className="flex items-center justify-center gap-2 h-9 rounded-lg text-sm font-semibold transition-all"
           style={{
-            background: hovered ? "var(--brand-teal)" : "rgba(45,189,182,0.10)",
-            color: hovered ? "#0A1A1A" : "var(--brand-teal)",
+            background: hovered
+              ? "var(--schedule-card-open-bg-hover, var(--brand-teal))"
+              : "var(--schedule-card-open-bg, rgba(45,189,182,0.10))",
+            color: hovered
+              ? "var(--schedule-card-open-color-hover, #0A1A1A)"
+              : "var(--schedule-card-open-color, var(--brand-teal))",
             border: "1px solid",
-            borderColor: hovered ? "var(--brand-teal)" : "rgba(45,189,182,0.20)",
+            borderColor: hovered
+              ? "var(--schedule-card-open-border-hover, var(--brand-teal))"
+              : "var(--schedule-card-open-border, rgba(45,189,182,0.20))",
           }}
         >
           Open Workspace
