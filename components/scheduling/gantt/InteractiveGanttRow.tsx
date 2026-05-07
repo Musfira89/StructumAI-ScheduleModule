@@ -327,9 +327,8 @@ function InteractiveGanttRowInner({
     const cy = barTopOffset + barHeight / 2;
     const size = 16;
     const isComplete = pctComplete >= 100;
-    const color = isCritical
-      ? "var(--gantt-critical, #F56565)"
-      : "var(--gantt-milestone-light, #FDE68A)";
+    // Milestones keep their semantic gold color even on the critical path.
+    const color = "var(--gantt-milestone-light, #FDE68A)";
 
     return (
       <div
@@ -371,7 +370,7 @@ function InteractiveGanttRowInner({
         >
           <LabelPill
             background={color}
-            textColor={isCritical ? "#FFFFFF" : "rgba(120,53,15,0.95)"}
+            textColor="rgba(120,53,15,0.95)"
           >
             {isInspection && <InspectionIcon />}
             <span className="truncate">{task.name}</span>
@@ -531,15 +530,17 @@ function InteractiveGanttRowInner({
   // NORMAL TASK BAR
   // ══════════════════════════════════════════════════════════
   const isDragging = dragState?.taskUid === task.task_uid;
-  const barColor = isCritical
-    ? "var(--gantt-critical, #F56565)"
-    : isInspection
+  // Inspection/permit tasks keep their inspection color even on the
+  // critical path so users can still distinguish them at a glance.
+  const barColor = isInspection
     ? "var(--gantt-inspection, #F59E0B)"
+    : isCritical
+    ? "var(--gantt-critical, #F56565)"
     : "var(--gantt-bar, var(--brand-teal, #2DBDB6))";
-  const barHoverColor = isCritical
-    ? "var(--gantt-critical-hover, #FC8181)"
-    : isInspection
+  const barHoverColor = isInspection
     ? "var(--gantt-inspection-hover, #FBBF24)"
+    : isCritical
+    ? "var(--gantt-critical-hover, #FC8181)"
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
   const labelText = task.name;

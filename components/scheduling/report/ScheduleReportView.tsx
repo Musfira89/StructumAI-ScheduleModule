@@ -17,11 +17,12 @@ import { DependencyOverlay } from "@/components/scheduling/gantt/DependencyOverl
 import type { Calendar, Dependency, Task, TimescaleLevel } from "@/types";
 
 const GUTTER = 0;
-const ROWS_PER_PAGE = 24;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REPORT_ROW_HEIGHT = 36;
-const REPORT_BAR_HEIGHT = 24;
+const REPORT_ROW_HEIGHT = 34;
+const REPORT_BAR_HEIGHT = 22;
 const REPORT_BAR_TOP_OFFSET = 6;
+const FIRST_PAGE_ROWS = 28;
+const CONTINUATION_PAGE_ROWS = 30;
 
 // Minimum table column width used in print CSS (matches tableWidth lower bound)
 const PRINT_TABLE_WIDTH = 292;
@@ -86,11 +87,21 @@ function parseTimescale(value: string | string[] | undefined): TimescaleLevel {
   return "week";
 }
 
-function chunkTasks(tasks: Task[], size: number) {
+function chunkTasks(
+  tasks: Task[],
+  firstPageSize: number,
+  continuationPageSize: number
+) {
   const chunks: Task[][] = [];
-  for (let index = 0; index < tasks.length; index += size) {
+  let index = 0;
+  let size = Math.max(1, firstPageSize);
+
+  while (index < tasks.length) {
     chunks.push(tasks.slice(index, index + size));
+    index += size;
+    size = Math.max(1, continuationPageSize);
   }
+
   return chunks;
 }
 
@@ -175,7 +186,11 @@ function buildReportPages(
 
   const pages: Omit<ReportPageModel, "pageNumber" | "pageCount">[] = [];
   const overview = computeOverviewRange(rows, scheduleStart, ganttWidth, timescale);
-  const overviewChunks = chunkTasks(rows, ROWS_PER_PAGE);
+  const overviewChunks = chunkTasks(
+    rows,
+    FIRST_PAGE_ROWS,
+    CONTINUATION_PAGE_ROWS
+  );
 
   overviewChunks.forEach((chunk, index) => {
     pages.push({
@@ -198,7 +213,11 @@ function buildReportPages(
       );
       if (windowRows.length === 0) return;
       const detailRange = computeWindowRange(window.start, window.end, ganttWidth, "day");
-      chunkTasks(windowRows, ROWS_PER_PAGE).forEach((chunk, chunkIndex) => {
+      chunkTasks(
+        windowRows,
+        CONTINUATION_PAGE_ROWS,
+        CONTINUATION_PAGE_ROWS
+      ).forEach((chunk, chunkIndex) => {
         pages.push({
           key: `detail-${windowIndex}-${chunkIndex}`,
           title: "DAILY REPORT",
@@ -875,7 +894,7 @@ export function ScheduleReportView({
       <style jsx global>{`
         @page {
           size: A3 landscape;
-          margin: 10mm;
+          margin: 5mm;
         }
 
         @media screen {
@@ -916,7 +935,7 @@ export function ScheduleReportView({
             width: 100% !important;
             min-height: 0 !important;
             margin: 0 !important;
-            padding: 10px !important;
+            padding: 6px !important;
             border-radius: 0 !important;
             box-shadow: none !important;
             border: 0 !important;
