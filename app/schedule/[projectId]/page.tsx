@@ -261,9 +261,14 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>
+          <span
+            className="mx-1 h-5 w-px"
+            style={{ background: "var(--border-default)" }}
+            aria-hidden
+          />
+          <ProjectSwitcher currentProjectId={projectId} />
         </div>
         <div className="flex items-center gap-2">
-          <ProjectSwitcher currentProjectId={projectId} />
           <ThemeToggle />
         </div>
       </header>

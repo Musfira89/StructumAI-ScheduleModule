@@ -37,10 +37,11 @@
      --color-status-error:     #E74C3C;
      --color-status-info:      #3498DB;
 
-     /* Project switcher / anchored popovers */
-     --color-surface-popover:        #ffffff;
-     --color-surface-popover-muted:  #f4f9f9;
-     --color-border-popover:         #dfe8e8;
+     /* Project switcher / anchored popovers — DEFAULT (dark theme).
+        Light-mode overrides live in the [data-theme="light"] block below. */
+     --color-surface-popover:        #2D2D32;
+     --color-surface-popover-muted:  #35353A;
+     --color-border-popover:         #3F3F46;
    
      /* ── Typography ── */
      --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -219,6 +220,11 @@
       ═════════════════════════════════════════════════════════════════════════════ */
    [data-theme="light"] {
      color-scheme: light;
+
+     /* Project switcher popover — light overrides */
+     --color-surface-popover:        #ffffff;
+     --color-surface-popover-muted:  #f4f9f9;
+     --color-border-popover:         #dfe8e8;
 
      /* ── Surface layers ── */
      --bg-titlebar:     #F8F9FA;

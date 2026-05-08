@@ -233,7 +233,10 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center gap-2.5 border-b border-border-popover bg-brand-light/35 px-3 py-2.5">
+        <div
+          className="flex shrink-0 items-center gap-2.5 border-b border-border-popover px-3 py-2.5"
+          style={{ background: "color-mix(in srgb, var(--brand-teal,#2DBDB6) 12%, transparent)" }}
+        >
           <Search size={15} className="shrink-0 text-brand-primary" />
           <input
             ref={inputRef}
@@ -241,12 +244,16 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder="Search projects…"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-text-main placeholder:text-text-secondary/70 outline-none"
+            style={{ color: "var(--text-primary)" }}
+            className="min-w-0 flex-1 bg-transparent text-[13px] placeholder:opacity-60 outline-none"
           />
           {loading && (
             <Loader2 size={14} className="shrink-0 animate-spin text-brand-primary" />
           )}
-          <kbd className="hidden shrink-0 rounded-[var(--radius-base)] border border-border-popover bg-surface-popover px-1.5 py-0.5 text-[10px] font-medium text-text-secondary sm:inline">
+          <kbd
+            className="hidden shrink-0 rounded-[var(--radius-base)] border border-border-popover bg-surface-popover px-1.5 py-0.5 text-[10px] font-medium sm:inline"
+            style={{ color: "var(--text-secondary)" }}
+          >
             esc
           </kbd>
         </div>
@@ -263,8 +270,13 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
                 size={32}
                 strokeWidth={1.25}
               />
-              <p className="text-sm font-semibold text-brand-dark">No projects found</p>
-              <p className="mt-1 max-w-[240px] text-xs leading-relaxed text-text-secondary">
+              <p className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                No projects found
+              </p>
+              <p
+                className="mt-1 max-w-[240px] text-xs leading-relaxed"
+                style={{ color: "var(--text-secondary)" }}
+              >
                 {query.trim()
                   ? "Try a different search."
                   : "Create a project in Structum to see it here."}
@@ -288,11 +300,17 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
                 }`}
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[13px] font-semibold text-brand-dark">
+                <p
+                  className="truncate text-[13px] font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   {project.name}
                 </p>
                 {project.location && (
-                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-text-secondary">
+                  <p
+                    className="mt-0.5 flex items-center gap-1 text-[11px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
                     <MapPin size={9} className="shrink-0" />
                     <span className="truncate">{project.location}</span>
                   </p>
@@ -308,9 +326,16 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-3 border-t border-border-popover bg-surface-popover-muted/80 px-3 py-2">
-          <span className="text-[10px] text-text-secondary">↑↓ navigate</span>
-          <span className="text-[10px] text-text-secondary">↵ select</span>
-          <span className="ml-auto tabular-nums text-[10px] text-text-secondary/80">
+          <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+            ↑↓ navigate
+          </span>
+          <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+            ↵ select
+          </span>
+          <span
+            className="ml-auto tabular-nums text-[10px]"
+            style={{ color: "var(--text-secondary)" }}
+          >
             {filtered.length} {filtered.length === 1 ? "project" : "projects"}
           </span>
         </div>
@@ -335,19 +360,30 @@ export function ProjectSwitcher({ currentProjectId }: ProjectSwitcherProps) {
           if (open) setOpen(false);
           else openSwitcher();
         }}
-        className="project-switcher-trigger group flex max-w-[260px] shrink-0 items-center gap-2 rounded-[var(--radius-base)] border border-white/10 bg-white/[0.04] px-3 py-1.5 transition-all hover:border-white/20 hover:bg-white/[0.08]"
+        // Theme-aware via CSS vars (--bg-panel / --border-default /
+        // --text-primary flip between schedule's dark + [data-theme="light"]).
+        style={{
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border-default)",
+          color: "var(--text-primary)",
+        }}
+        className="project-switcher-trigger group flex max-w-[260px] shrink-0 items-center gap-2 rounded-[var(--radius-base)] px-3 py-1.5 transition-colors hover:opacity-90"
       >
         <FolderOpen size={12} className="shrink-0 text-brand-primary" />
-        <span className="truncate text-[12px] font-medium text-white/90">
+        <span className="truncate text-[12px] font-medium">
           {current?.name ?? "Select project"}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <span className="hidden text-[9px] text-white/35 lg:inline">⌘K</span>
+          <span
+            className="hidden text-[9px] lg:inline"
+            style={{ color: "var(--text-tertiary)" }}
+          >
+            ⌘K
+          </span>
           <ChevronDown
             size={10}
-            className={`text-white/40 transition-transform group-hover:text-white/60 ${
-              open ? "rotate-180" : ""
-            }`}
+            style={{ color: "var(--text-secondary)" }}
+            className={`transition-transform ${open ? "rotate-180" : ""}`}
           />
         </div>
       </button>

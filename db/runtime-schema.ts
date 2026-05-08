@@ -23,6 +23,10 @@ async function prepareRuntimeSchema() {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Schedule lives in its own schema so its `tasks` and other tables
+    // don't collide with API tables in the shared structum_ai_dev_db.
+    await client.query(`CREATE SCHEMA IF NOT EXISTS schedule;`);
+    await client.query(`SET LOCAL search_path TO schedule, public;`);
     await client.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
     await client.query(`
       CREATE TABLE IF NOT EXISTS calendars (

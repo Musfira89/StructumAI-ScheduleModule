@@ -16,8 +16,11 @@ export async function GET(request: NextRequest) {
       status: string;
       location: string | null;
     }>(
+      // Explicit `public.` qualifier — schedule's pool sets search_path
+      // to `schedule, public`, so unqualified `projects` would search
+      // schedule first. We always want the API's projects table.
       `SELECT id, name, status, location
-       FROM projects
+       FROM public.projects
        WHERE tenant_id = $1
          AND status != 'archived'
        ORDER BY
