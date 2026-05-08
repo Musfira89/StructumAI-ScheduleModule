@@ -1,145 +1,30 @@
-// "use client";
+"use client";
 
-// // ═══════════════════════════════════════════════════════════════
-// // HOME PAGE — Auto-redirect to schedule or show setup instructions
-// // ═══════════════════════════════════════════════════════════════
+import { ProjectSwitcher } from "@/app/components/ProjectSwitcher";
+import { CalendarRange } from "lucide-react";
 
-// import { useEffect, useState } from "react";
-// import { Loader2 } from "lucide-react";
+export default function Home() {
+  return (
+    <main className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg-editor,#1E1E22)] px-6 py-12 text-center">
+      <div className="flex w-full max-w-md flex-col items-center gap-6">
+        <div className="flex flex-col items-center gap-2">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--brand-teal-dark,#0D4D4D)]/40 ring-1 ring-[var(--brand-teal,#2DBDB6)]/30">
+            <CalendarRange size={22} className="text-[var(--brand-teal,#2DBDB6)]" />
+          </div>
+          <h1 className="text-lg font-semibold text-[var(--text-bright,#FAFAFA)]">
+            Scheduling
+          </h1>
+          <p className="max-w-xs text-[12px] text-[var(--text-secondary,#A1A1AA)]">
+            Pick a project to open its Gantt, baseline, and dependency views.
+          </p>
+        </div>
 
-// interface ScheduleInfo {
-//   id: string;
-//   project_id: string;
-//   name: string;
-//   url: string;
-// }
+        <ProjectSwitcher />
 
-// interface HealthResponse {
-//   status: string;
-//   db: string;
-//   tables: string[];
-//   schedules: ScheduleInfo[];
-// }
-
-// export default function Home() {
-//   const [health, setHealth] = useState<HealthResponse | null>(null);
-//   const [error, setError] = useState<string | null>(null);
-//   const [loading, setLoading] = useState(true);
-
-//   useEffect(() => {
-//     fetch("/api/v1/health")
-//       .then((res) => {
-//         if (!res.ok) throw new Error(`Health check failed: ${res.status}`);
-//         return res.json();
-//       })
-//       .then((data: HealthResponse) => {
-//         setHealth(data);
-//         // Auto-redirect to the first schedule if one exists
-//         if (data.schedules?.length > 0) {
-//           window.location.href = data.schedules[0].url;
-//           return;
-//         }
-//         setLoading(false);
-//       })
-//       .catch((err) => {
-//         setError(err.message);
-//         setLoading(false);
-//       });
-//   }, []);
-
-//   if (loading) {
-//     return (
-//       <div className="flex flex-1 flex-col items-center justify-center bg-[#1E1E22] text-white gap-3">
-//         <Loader2 className="h-6 w-6 animate-spin text-teal-400" />
-//         <div className="text-sm text-zinc-400">Connecting to database...</div>
-//       </div>
-//     );
-//   }
-
-//   if (error) {
-//     return (
-//       <div className="flex flex-1 flex-col items-center justify-center bg-[#1E1E22] text-white gap-4 px-8">
-//         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-500/20">
-//           <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-//             <path d="M12 8v4m0 4h.01M12 2a10 10 0 100 20 10 10 0 000-20z" stroke="#ef4444" strokeWidth="2" strokeLinecap="round"/>
-//           </svg>
-//         </div>
-//         <div className="text-center">
-//           <h2 className="text-lg font-semibold text-red-400">Database Connection Error</h2>
-//           <p className="mt-2 max-w-md text-sm text-zinc-500">{error}</p>
-//           <p className="mt-4 text-sm text-zinc-600">
-//             Check your <code className="rounded bg-zinc-800 px-1.5 py-0.5 text-teal-300">.env</code> file
-//             and make sure <code className="rounded bg-zinc-800 px-1.5 py-0.5 text-teal-300">DATABASE_URL</code> is correct.
-//           </p>
-//         </div>
-//       </div>
-//     );
-//   }
-
-//   // No schedules exist — show seed instructions
-//   return (
-//     <div className="flex flex-1 flex-col items-center justify-center bg-[#1E1E22] text-white gap-6 px-8">
-//       <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-500/20">
-//         <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-//           <rect x="3" y="5" width="18" height="3" rx="1" fill="#2DBDB6"/>
-//           <rect x="3" y="10" width="12" height="3" rx="1" fill="#2DBDB6" opacity="0.7"/>
-//           <rect x="3" y="15" width="14" height="3" rx="1" fill="#2DBDB6" opacity="0.5"/>
-//         </svg>
-//       </div>
-//       <div className="text-center">
-//         <h1 className="text-2xl font-bold">Structum Scheduling</h1>
-//         <p className="mt-2 text-sm text-zinc-400">
-//           No schedules found. Run the seed to get started.
-//         </p>
-//       </div>
-
-//       <div className="mt-2 w-full max-w-md rounded-lg border border-zinc-700 bg-zinc-800/50 p-4">
-//         <div className="text-xs font-medium uppercase tracking-wider text-teal-400">
-//           Quick Setup
-//         </div>
-//         <div className="mt-3 space-y-2">
-//           <div className="flex items-start gap-2">
-//             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-500/20 text-[10px] font-bold text-teal-400">1</span>
-//             <div className="text-sm text-zinc-300">
-//               Open a terminal in the project root
-//             </div>
-//           </div>
-//           <div className="flex items-start gap-2">
-//             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-500/20 text-[10px] font-bold text-teal-400">2</span>
-//             <div>
-//               <div className="text-sm text-zinc-300">Run the seed script:</div>
-//               <code className="mt-1 block rounded bg-zinc-900 px-3 py-2 text-xs text-teal-300 font-mono">
-//                 npx tsx db/seed-50-tasks.ts
-//               </code>
-//             </div>
-//           </div>
-//           <div className="flex items-start gap-2">
-//             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal-500/20 text-[10px] font-bold text-teal-400">3</span>
-//             <div className="text-sm text-zinc-300">
-//               The seed will print a URL — click it or refresh this page
-//             </div>
-//           </div>
-//         </div>
-//       </div>
-
-//       {health && (
-//         <div className="mt-2 text-xs text-zinc-600">
-//           DB: {health.db} · Tables: {health.tables.join(", ")}
-//         </div>
-//       )}
-//     </div>
-//   );
-// }
-// app/page.tsx
-// ─────────────────────────────────────────────────────────────
-// Root redirect — no client JS, no fetch, no loading state.
-// Sends the browser straight to the default project's schedule
-// list on both localhost and production.
-// ─────────────────────────────────────────────────────────────
-
-import { redirect } from "next/navigation";
-import { DEFAULT_PROJECT_ID } from "@/hooks";
-
-export default function RootPage() {
-  redirect(`/schedule/${DEFAULT_PROJECT_ID}`);
+        <p className="text-[11px] text-[var(--text-tertiary,#71717A)]">
+          Tip: press <kbd className="rounded border border-white/15 bg-white/5 px-1 py-0.5 text-[10px] font-medium text-white/80">⌘K</kbd> anywhere to open the picker.
+        </p>
+      </div>
+    </main>
+  );
 }
