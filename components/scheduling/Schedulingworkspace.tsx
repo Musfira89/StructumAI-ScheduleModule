@@ -78,6 +78,7 @@ import {
 } from "@/hooks/useSavedViews";
 import { useGanttInteraction } from "@/hooks/useGanttInteraction";
 import { getConstructionFieldValue } from "@/lib/construction-fields";
+import { TaskDocumentsButton } from "@/app/components/TaskDocumentsButton";
 import { parseDuration, parseGridDate } from "@/lib/grid-helpers";
 import { BUILT_IN_VIEWS, getBuiltInView, getBuiltInViewOrDefault } from "@/lib/scheduling/view-presets";
 
@@ -2427,6 +2428,15 @@ export function SchedulingWorkspace({
                     : "Outdent"}
                 </span>
               </button>
+              <TaskDocumentsButton
+                projectId={projectId}
+                taskUid={selectedTaskUid}
+                taskName={
+                  selectedTaskUid
+                    ? taskMap.get(selectedTaskUid)?.name
+                    : undefined
+                }
+              />
               {/* Bulk-actions dropdown — only shown when 2+ tasks are
                   multi-selected. Mirrors the per-row context menu so
                   users can apply Set Milestone / Set Inspection without
