@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTemplates, useDeleteTemplate, useApplyTemplate } from "@/hooks/useTemplates";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProjectSwitcher } from "@/app/components/ProjectSwitcher";
 import type { ScheduleTemplate, TemplateBlueprintTask } from "@/types";
 
 interface PageProps {
@@ -152,15 +153,15 @@ export default function TemplatesManagementPage({ params }: PageProps) {
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>
+          <span
+            className="mx-1 h-5 w-px"
+            style={{ background: "var(--border-default)" }}
+            aria-hidden
+          />
+          <ProjectSwitcher currentProjectId={projectId} />
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle />
-          <span
-            className="rounded px-2 py-1 font-mono text-[10px]"
-            style={{ background: "var(--bg-panel)", color: "var(--text-tertiary)", border: "1px solid var(--border-subtle)" }}
-          >
-            {projectId.slice(0, 8)}
-          </span>
         </div>
       </header>
 

@@ -14,6 +14,7 @@ import { useScheduleBootstrap, useUpdateSchedule } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProjectSwitcher } from "@/app/components/ProjectSwitcher";
 
 interface PageProps {
   params: Promise<{ projectId: string; scheduleId: string }>;
@@ -178,13 +179,13 @@ export default function SchedulePage({ params }: PageProps) {
             >
               Structum Scheduling
             </span>
-            <span
-              className="font-mono text-[10px] leading-tight"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              {projectId.slice(0, 8)}
-            </span>
           </div>
+          <span
+            className="mx-1 h-5 w-px"
+            style={{ background: "var(--border-default)" }}
+            aria-hidden
+          />
+          <ProjectSwitcher currentProjectId={projectId} />
         </div>
 
         {/* Right — theme toggle + All Schedules link + editable schedule name */}
