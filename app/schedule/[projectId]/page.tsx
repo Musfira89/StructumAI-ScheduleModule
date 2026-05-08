@@ -31,6 +31,7 @@ import { prefetchScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { useTemplates, useApplyTemplate } from "@/hooks/useTemplates";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProjectSwitcher } from "@/app/components/ProjectSwitcher";
 import type { ScheduleTemplate } from "@/types";
 
 interface PageProps {
@@ -262,17 +263,8 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
           </span>
         </div>
         <div className="flex items-center gap-2">
+          <ProjectSwitcher currentProjectId={projectId} />
           <ThemeToggle />
-          <span
-            className="rounded px-2 py-1 font-mono text-[10px]"
-            style={{
-              background: "var(--bg-panel)",
-              color: "var(--text-tertiary)",
-              border: "1px solid var(--border-subtle)",
-            }}
-          >
-            {projectId.slice(0, 8)}
-          </span>
         </div>
       </header>
 
