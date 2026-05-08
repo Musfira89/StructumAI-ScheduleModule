@@ -54,7 +54,7 @@ async function fetchScheduleBootstrap(
   scheduleId: string
 ): Promise<ScheduleBootstrapPayload> {
   const response = await api.get<Envelope<ScheduleBootstrapPayload>>(
-    `/projects/${projectId}/schedules/${scheduleId}/bootstrap`
+    `/api/v1/projects/${projectId}/schedules/${scheduleId}/bootstrap`
   );
   return response.data.data;
 }
@@ -84,7 +84,7 @@ export function useSchedule(projectId: string, scheduleId: string) {
     queryKey: ["schedule", projectId, scheduleId],
     queryFn: async () => {
       const response = await api.get<Envelope<SchedulePayload>>(
-        `/projects/${projectId}/schedules/${scheduleId}`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}`
       );
       return response.data.data.schedule;
     },
@@ -156,7 +156,7 @@ export function useUpdateSchedule(projectId: string, scheduleId: string) {
   return useMutation({
     mutationFn: async (patch: Partial<Schedule>) => {
       const response = await api.patch<Envelope<{ schedule: Schedule; patches?: (Partial<Task> & { task_uid: string })[] }>>(
-        `/projects/${projectId}/schedules/${scheduleId}`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}`,
         patch
       );
       return response.data.data;

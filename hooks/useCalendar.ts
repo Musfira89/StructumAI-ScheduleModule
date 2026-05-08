@@ -63,7 +63,7 @@ export function useCalendars(projectId: string) {
     queryKey: ["calendars", projectId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ calendars: Calendar[] }>>(
-        `/projects/${projectId}/calendars`
+        `/api/v1/projects/${projectId}/calendars`
       );
       return response.data.data.calendars;
     },
@@ -76,7 +76,7 @@ export function useCreateCalendar(projectId: string) {
   return useMutation({
     mutationFn: async (input: CalendarCreate) => {
       const response = await api.post<Envelope<{ calendar: Calendar }>>(
-        `/projects/${projectId}/calendars`,
+        `/api/v1/projects/${projectId}/calendars`,
         input
       );
       return response.data.data.calendar;
@@ -97,7 +97,7 @@ export function useUpdateCalendar(projectId: string) {
   return useMutation({
     mutationFn: async ({ calendarId, patch }: { calendarId: string; patch: CalendarUpdate }) => {
       const response = await api.patch<Envelope<{ calendar: Calendar }>>(
-        `/projects/${projectId}/calendars/${calendarId}`,
+        `/api/v1/projects/${projectId}/calendars/${calendarId}`,
         patch
       );
       return response.data.data.calendar;
@@ -122,7 +122,7 @@ export function useDeleteCalendar(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (calendarId: string) => {
-      await api.delete(`/projects/${projectId}/calendars/${calendarId}`);
+      await api.delete(`/api/v1/projects/${projectId}/calendars/${calendarId}`);
       return calendarId;
     },
     onSuccess: (calendarId) => {

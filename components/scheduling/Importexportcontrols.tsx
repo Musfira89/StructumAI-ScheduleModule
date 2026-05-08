@@ -333,7 +333,7 @@ export function ImportExportControls({
       const form = new FormData();
       form.append("file", nextFile);
       const res = await api.post<ApiEnvelope<ImportPreview>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import`,
         form,
         { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 }
       );
@@ -360,7 +360,7 @@ export function ImportExportControls({
     });
     try {
       const res = await api.post<ApiEnvelope<ImportJob>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import`,
         { job_id: preview.job.id, mapping, hours_per_day: hoursPerDay },
         { timeout: 180000 }
       );
@@ -388,14 +388,14 @@ export function ImportExportControls({
   async function pollImportStatus(jobId: string): Promise<ImportJob> {
     for (let i = 0; i < 20; i++) {
       const res = await api.get<ApiEnvelope<ImportJob>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
       );
       const job = res.data.data;
       if (job.status === "completed" || job.status === "failed") return job;
       await new Promise((r) => setTimeout(r, 800));
     }
     const res = await api.get<ApiEnvelope<ImportJob>>(
-      `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
+      `/api/v1/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
     );
     return res.data.data;
   }
@@ -436,7 +436,7 @@ export function ImportExportControls({
         toast.success("Printable report ready. Review it, then print or save as PDF.");
       } else {
         const res = await api.post<ApiEnvelope<ExportResult>>(
-          `/projects/${projectId}/schedules/${scheduleId}/export`,
+          `/api/v1/projects/${projectId}/schedules/${scheduleId}/export`,
           {
             format: exportFormat,
             columns: visibleColumnFields,

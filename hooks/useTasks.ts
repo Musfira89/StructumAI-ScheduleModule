@@ -72,7 +72,7 @@ export function useTasks(projectId: string, scheduleId: string) {
     queryKey: ["tasks", projectId, scheduleId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ tasks: Task[] }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/tasks`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks`
       );
       return response.data.data.tasks;
     },
@@ -91,7 +91,7 @@ export function useDependencies(projectId: string, scheduleId: string) {
     queryKey: ["dependencies", projectId, scheduleId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ dependencies: Dependency[] }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/dependencies`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/dependencies`
       );
       return response.data.data.dependencies;
     },
@@ -110,7 +110,7 @@ export function useCreateTask(projectId: string, scheduleId: string) {
     mutationFn: async (input: TaskCreate) => {
       const response = await api.post<
         Envelope<{ task: Task; tasks?: Task[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/tasks`, input);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks`, input);
       return response.data.data;
     },
     onMutate: () => {
@@ -146,7 +146,7 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
     mutationFn: async ({ taskUid, patch }: { taskUid: string; patch: TaskUpdate }) => {
       const response = await api.patch<
         Envelope<{ task: Task; tasks?: Task[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`, patch);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`, patch);
       return response.data.data;
     },
     onMutate: async ({
@@ -246,7 +246,7 @@ export function useDeleteTask(projectId: string, scheduleId: string) {
     mutationFn: async (taskUid: string) => {
       const response = await api.delete<
         Envelope<{ deleted_task_uids: string[]; tasks?: Task[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`);
       return response.data.data;
     },
     onMutate: () => {
@@ -280,7 +280,7 @@ export function useDeleteTasks(projectId: string, scheduleId: string) {
     mutationFn: async (taskUids: string[]) => {
       const response = await api.delete<
         Envelope<{ deleted_task_uids: string[]; tasks?: Task[]; patches?: TaskPatch[]; dependencies?: Dependency[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/tasks`, {
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks`, {
         data: { task_uids: taskUids },
       });
       return response.data.data;
@@ -332,7 +332,7 @@ export function useUpdatePredecessors(projectId: string, scheduleId: string) {
           deleted: string[];
           affected_task_uids: string[];
         }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}/predecessors`, {
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}/predecessors`, {
         predecessors,
       });
       return response.data.data;
@@ -357,7 +357,7 @@ export function useRecalculateSchedule(projectId: string, scheduleId: string) {
     mutationFn: async () => {
       const response = await api.post<
         Envelope<{ patches?: { task_uid: string; [k: string]: unknown }[]; affected_task_uids: string[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/recalculate`);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/recalculate`);
       return response.data.data;
     },
     onSuccess: (data) => {
@@ -387,7 +387,7 @@ export function useReorderTasksByDate(projectId: string, scheduleId: string) {
   return useMutation({
     mutationFn: async () => {
       const response = await api.patch<Envelope<{ tasks: Task[] }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/tasks`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/tasks`,
         { action: "reorder_by_date" }
       );
       return response.data.data;

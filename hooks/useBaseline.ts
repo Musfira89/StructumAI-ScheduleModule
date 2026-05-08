@@ -16,7 +16,7 @@ export function useBaseline(projectId: string, scheduleId: string) {
     queryKey: ["baseline", projectId, scheduleId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ baseline: BaselineSnapshot | null }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/baseline`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/baseline`
       );
       return response.data.data.baseline;
     },
@@ -29,7 +29,7 @@ export function useSaveBaseline(projectId: string, scheduleId: string) {
   return useMutation({
     mutationFn: async () => {
       const response = await api.post<Envelope<{ baseline: BaselineSnapshot }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/baseline`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/baseline`
       );
       return response.data.data.baseline;
     },

@@ -16,7 +16,7 @@ export function useSchedules(projectId: string) {
     queryKey: ["schedules", projectId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ schedules: Schedule[] }>>(
-        `/projects/${projectId}/schedules`
+        `/api/v1/projects/${projectId}/schedules`
       );
       return response.data.data.schedules;
     },
@@ -29,7 +29,7 @@ export function useCreateSchedule(projectId: string) {
   return useMutation({
     mutationFn: async (input: ScheduleCreate) => {
       const response = await api.post<Envelope<{ schedule: Schedule }>>(
-        `/projects/${projectId}/schedules`,
+        `/api/v1/projects/${projectId}/schedules`,
         input
       );
       return response.data.data.schedule;
@@ -53,7 +53,7 @@ export function useDeleteSchedule(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (scheduleId: string) => {
-      await api.delete(`/projects/${projectId}/schedules/${scheduleId}`);
+      await api.delete(`/api/v1/projects/${projectId}/schedules/${scheduleId}`);
       return scheduleId;
     },
     onMutate: () => {
@@ -98,7 +98,7 @@ export function useRenameSchedule(projectId: string) {
       patch: Pick<ScheduleUpdate, "name">;
     }) => {
       const response = await api.patch<Envelope<{ schedule: Schedule }>>(
-        `/projects/${projectId}/schedules/${scheduleId}`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}`,
         patch
       );
       return response.data.data.schedule;
@@ -134,7 +134,7 @@ export function useDeleteAllSchedules(projectId: string) {
     mutationFn: async () => {
       const response = await api.delete<
         Envelope<{ deleted_count: number; deleted_ids: string[] }>
-      >(`/projects/${projectId}/schedules?all=true`);
+      >(`/api/v1/projects/${projectId}/schedules?all=true`);
       return response.data.data;
     },
     onMutate: () => {
