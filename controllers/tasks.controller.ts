@@ -4,6 +4,7 @@ import {
   apiSuccess,
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   apiUnprocessable,
@@ -31,7 +32,7 @@ export const tasksController = {
       const tasks = await tasksRepository.findBySchedule(scheduleId);
       return apiSuccess({ tasks }, `Loaded ${tasks.length} tasks`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -100,7 +101,7 @@ export const tasksController = {
       if (msg.includes("Invalid predecessor")) {
         return apiUnprocessable(msg, "INVALID_PREDECESSOR");
       }
-      return apiError(msg, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -213,7 +214,7 @@ export const tasksController = {
       );
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -269,7 +270,7 @@ export const tasksController = {
         "Task deleted"
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
   async bulkRemove(req: NextRequest, projectId: string, scheduleId: string) {
@@ -327,7 +328,7 @@ export const tasksController = {
         `${allArchived.length} task(s) deleted`
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -404,7 +405,7 @@ export const tasksController = {
 
       return apiSuccess({ tasks: updatedTasks }, `Reordered ${updatedTasks.length} tasks by start date`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

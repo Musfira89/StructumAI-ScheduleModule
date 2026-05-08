@@ -10,6 +10,7 @@ import { z, ZodError } from "zod";
 import {
   apiSuccess,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   apiUnprocessable,
@@ -81,7 +82,7 @@ export const predecessorEditController = {
         }
       }
 
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

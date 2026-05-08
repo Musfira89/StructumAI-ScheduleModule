@@ -3,6 +3,7 @@ import { z, ZodError } from "zod";
 import {
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiSuccess,
   apiValidationError,
@@ -29,7 +30,7 @@ export const baselinesController = {
       const baseline = await getPrimaryBaseline(scheduleId);
       return apiSuccess({ baseline: baseline ?? null }, baseline ? "Baseline loaded" : "No baseline saved");
     } catch (err) {
-      return apiError((err as Error).message, 500, "BASELINE_ERROR");
+      return apiFromError(err, 500, "BASELINE_ERROR");
     }
   },
 
@@ -53,7 +54,7 @@ export const baselinesController = {
       return apiCreated({ baseline }, "Baseline saved");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "BASELINE_SAVE_ERROR");
+      return apiFromError(err, 500, "BASELINE_SAVE_ERROR");
     }
   },
 };

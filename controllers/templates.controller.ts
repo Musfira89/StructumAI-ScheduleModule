@@ -14,6 +14,7 @@ import {
   apiSuccess,
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   getRequestContext,
@@ -38,7 +39,7 @@ export const templatesController = {
         `Loaded ${templates.length} templates`
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -67,7 +68,7 @@ export const templatesController = {
       if (err instanceof ZodError) return apiValidationError(err);
       if ((err as Error).message === "Schedule not found")
         return apiNotFound("Schedule");
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -80,7 +81,7 @@ export const templatesController = {
       if (!template) return apiNotFound("Template");
       return apiSuccess({ template });
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -98,7 +99,7 @@ export const templatesController = {
       if (!deleted) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ template_id: templateId }, "Template deleted");
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -147,7 +148,7 @@ export const templatesController = {
       if (err instanceof ZodError) return apiValidationError(err);
       if ((err as Error).message === "Template not found")
         return apiNotFound("Template");
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

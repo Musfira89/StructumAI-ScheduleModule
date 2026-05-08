@@ -8,6 +8,7 @@ import {
   apiSuccess,
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   getRequestContext,
@@ -30,7 +31,7 @@ export const schedulesController = {
       const schedules = await schedulesRepository.findByProject(ctx.tenantId, projectId);
       return apiSuccess({ schedules }, `Loaded ${schedules.length} schedules`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -58,7 +59,7 @@ export const schedulesController = {
       return apiCreated({ schedule }, "Schedule created");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -72,7 +73,7 @@ export const schedulesController = {
       if (!schedule) return apiNotFound("Schedule");
       return apiSuccess({ schedule });
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -102,7 +103,7 @@ export const schedulesController = {
         "Workspace bootstrap loaded"
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -150,7 +151,7 @@ export const schedulesController = {
       return apiSuccess({ schedule: updated, patches: [], affected_task_uids: [] }, "Schedule updated");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -168,7 +169,7 @@ export const schedulesController = {
       if (!archived) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ schedule_id: scheduleId }, "Schedule deleted");
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -193,7 +194,7 @@ export const schedulesController = {
           : "No active schedules to delete"
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -217,7 +218,7 @@ export const schedulesController = {
         `Recalculated ${result.affectedTaskUids.length} tasks`
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

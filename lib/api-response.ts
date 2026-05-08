@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import jwt from "jsonwebtoken";
 import { ZodError } from "zod";
 import type { ApiResponse } from "@/types";
 
@@ -33,6 +34,9 @@ export function fromError(error: unknown) {
     return fail("Validation failed", 422, "VALIDATION_ERROR", {
       issues: error.issues,
     });
+  }
+  if (error instanceof AuthError) {
+    return fail(error.message, 401, "UNAUTHORIZED");
   }
   if (error instanceof Error) {
     return fail(error.message, 400);
@@ -80,6 +84,23 @@ export function apiConflict(message: string) {
   return fail(message, 409, "CONFLICT");
 }
 
+export function apiFromError(
+  error: unknown,
+  fallbackStatus = 500,
+  fallbackCode = "INTERNAL_ERROR"
+) {
+  if (error instanceof ZodError) {
+    return apiValidationError(error);
+  }
+  if (error instanceof AuthError) {
+    return fail(error.message, 401, "UNAUTHORIZED");
+  }
+  if (error instanceof Error) {
+    return apiError(error.message, fallbackStatus, fallbackCode);
+  }
+  return fail("Unexpected server error", 500, "INTERNAL_ERROR");
+}
+
 // ── Request context extraction ────────────────────────────────
 
 interface RequestContext {
@@ -89,26 +110,54 @@ interface RequestContext {
   userEmail: string;
 }
 
+export class AuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
 export function getRequestContext(req: NextRequest): RequestContext {
-  // In development, use ENV defaults; in production these come from auth middleware.
-  // The seed data uses "11111111-1111-1111-1111-111111111111" as tenant; .env may differ.
-  // Until auth is wired, we default to the seed tenant so CRUD operations match existing data.
-  const SEED_TENANT = "11111111-1111-1111-1111-111111111111";
+  const token = req.cookies.get("token")?.value;
+
+  if (process.env.JWT_SECRET) {
+    if (!token) {
+      throw new AuthError("Unauthorized: missing session token");
+    }
+
+    try {
+      const payload = jwt.verify(token, process.env.JWT_SECRET) as {
+        userId: string;
+        email: string;
+        tenantId: string;
+      };
+
+      return {
+        userId: payload.userId,
+        userName: payload.email,
+        userEmail: payload.email,
+        tenantId: payload.tenantId,
+      };
+    } catch {
+      throw new AuthError("Unauthorized: invalid or expired session token");
+    }
+  }
+
+  const devUserId = process.env.DEV_USER_ID?.trim();
+  const devUserName = process.env.DEV_USER_NAME?.trim();
+  const devUserEmail = process.env.DEV_USER_EMAIL?.trim();
+  const devTenantId = process.env.DEV_TENANT_ID?.trim();
+
+  if (!devUserId || !devUserName || !devUserEmail || !devTenantId) {
+    throw new AuthError(
+      "Unauthorized: missing local auth env (DEV_USER_ID, DEV_USER_NAME, DEV_USER_EMAIL, DEV_TENANT_ID)"
+    );
+  }
+
   return {
-    tenantId:
-      req.headers.get("x-tenant-id") ??
-      (process.env.DEV_TENANT_ID?.trim() || SEED_TENANT),
-    userId:
-      req.headers.get("x-user-id") ??
-      process.env.DEV_USER_ID?.trim() ??
-      "00000000-0000-0000-0000-000000000001",
-    userName:
-      req.headers.get("x-user-name") ??
-      process.env.DEV_USER_NAME?.trim() ??
-      "Dev Admin",
-    userEmail:
-      req.headers.get("x-user-email") ??
-      process.env.DEV_USER_EMAIL?.trim() ??
-      "dev@structum.ai",
+    userId: devUserId,
+    userName: devUserName,
+    userEmail: devUserEmail,
+    tenantId: devTenantId,
   };
 }

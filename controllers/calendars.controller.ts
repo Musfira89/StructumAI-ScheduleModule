@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import {
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   apiSuccess,
@@ -22,7 +23,7 @@ export const calendarsController = {
       const calendars = await calendarsRepository.findByProject(ctx.tenantId, projectId);
       return apiSuccess({ calendars }, `Loaded ${calendars.length} calendars`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -37,7 +38,7 @@ export const calendarsController = {
       if (!calendar) return apiNotFound("Calendar");
       return apiSuccess({ calendar });
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -50,7 +51,7 @@ export const calendarsController = {
       return apiCreated({ calendar }, "Calendar created");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -90,7 +91,7 @@ export const calendarsController = {
       return apiSuccess({ calendar }, "Calendar updated");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -111,7 +112,7 @@ export const calendarsController = {
       if (!deleted) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ calendar_id: calendarId }, "Calendar deleted");
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

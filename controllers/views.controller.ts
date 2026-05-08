@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import {
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiSuccess,
   apiValidationError,
@@ -27,7 +28,7 @@ export const viewsController = {
       const views = await viewsRepository.findBySchedule(ctx.tenantId, scheduleId);
       return apiSuccess({ views }, `Loaded ${views.length} views`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -47,7 +48,7 @@ export const viewsController = {
       return apiCreated({ view }, "View saved");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -76,7 +77,7 @@ export const viewsController = {
       return apiSuccess({ view }, "View updated");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -102,7 +103,7 @@ export const viewsController = {
       if (!deleted) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ view_id: viewId }, "View deleted");
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };
