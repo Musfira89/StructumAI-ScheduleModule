@@ -23,6 +23,8 @@ interface GanttTimescaleHeaderProps {
   zoom: TimescaleLevel;
   scrollLeft: number;
   viewportWidth: number;
+  pxPerDayOverride?: number;
+  compactDayLabels?: boolean;
   /** Optional — when supplied, the day header shades non-working days
    *  based on the calendar's workweek (so toggling Sat/Sun in the
    *  calendar reconfigures which header columns show as weekend). */
@@ -34,9 +36,17 @@ export function GanttTimescaleHeader({
   zoom,
   scrollLeft,
   viewportWidth,
+  pxPerDayOverride,
+  compactDayLabels = false,
   calendar,
 }: GanttTimescaleHeaderProps) {
-  const config = ZOOM_CONFIGS[zoom];
+  const config = useMemo(
+    () => ({
+      ...ZOOM_CONFIGS[zoom],
+      pxPerDay: pxPerDayOverride ?? ZOOM_CONFIGS[zoom].pxPerDay,
+    }),
+    [pxPerDayOverride, zoom]
+  );
 
   const majorTicks = useMemo(
     () => generateMajorTicks(dateRange, config),
@@ -126,7 +136,25 @@ export function GanttTimescaleHeader({
           width: dateRange.totalWidth,
         }}
       >
-        {visibleMinor.map((tick, i) => (
+        {visibleMinor.map((tick, i) => {
+          const isDayTick = tick.label.includes("\n");
+          const isSaturdayOrSunday =
+            isDayTick && (tick.date.getDay() === 0 || tick.date.getDay() === 6);
+          const denseStep =
+            compactDayLabels && isDayTick && tick.width < 24
+              ? Math.max(2, Math.ceil(24 / Math.max(tick.width, 1)))
+              : 1;
+          const showDenseLabel =
+            denseStep === 1 || i % denseStep === 0 || isSaturdayOrSunday;
+          const [dayName, dayNumber] = isDayTick
+            ? tick.label.split("\n")
+            : ["", tick.label];
+          const showDayName =
+            isDayTick && (!compactDayLabels || isSaturdayOrSunday);
+          const visibleDayName = isSaturdayOrSunday
+            ? dayName.toUpperCase()
+            : dayName;
+          return (
           <div
             key={`minor-${i}`}
             className="absolute flex items-center justify-center"
@@ -140,7 +168,7 @@ export function GanttTimescaleHeader({
               borderRight: "1px solid var(--grid-border-subtle)",
             }}
           >
-            {tick.label.includes("\n") ? (
+            {isDayTick ? (
               <span
                 className="flex flex-col items-center leading-none"
                 style={{
@@ -149,11 +177,19 @@ export function GanttTimescaleHeader({
                     : "var(--text-secondary)",
                 }}
               >
-                <span style={{ fontSize: 8, fontWeight: 600, opacity: 0.7 }}>
-                  {tick.label.split("\n")[0]}
-                </span>
-                <span style={{ fontSize: 10, fontWeight: 500 }}>
-                  {tick.label.split("\n")[1]}
+                {showDenseLabel && showDayName ? (
+                  <span style={{ fontSize: 8, fontWeight: 600, opacity: 0.7 }}>
+                    {visibleDayName}
+                  </span>
+                ) : null}
+                <span
+                  style={{
+                    fontSize: compactDayLabels && tick.width < 18 ? 8 : 10,
+                    fontWeight: 500,
+                    opacity: showDenseLabel ? 1 : 0,
+                  }}
+                >
+                  {dayNumber}
                 </span>
               </span>
             ) : (
@@ -171,7 +207,8 @@ export function GanttTimescaleHeader({
               </span>
             )}
           </div>
-        ))}
+        );
+        })}
       </div>
     </div>
   );

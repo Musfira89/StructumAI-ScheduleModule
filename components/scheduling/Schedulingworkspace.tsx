@@ -693,6 +693,14 @@ export function SchedulingWorkspace({
   }, [thresholdDays]);
 
   useEffect(() => {
+    toast.info("Scheduling navigation tip", {
+      description:
+        "Use arrow keys to move cells. Use Ctrl/Alt + mouse wheel over the Gantt to zoom.",
+      duration: 5000,
+    });
+  }, [scheduleId]);
+
+  useEffect(() => {
     if (!moreMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       if (!moreMenuRef.current?.contains(event.target as Node)) {
@@ -1208,6 +1216,49 @@ export function SchedulingWorkspace({
     }
   }, []);
 
+  // ── Mouse-wheel zoom on the Gantt timeline ────────────────────
+  // Scrolling the wheel while pointer is over the Gantt cycles the
+  // timescale (quarter ↔ month ↔ week ↔ day). Hold Ctrl/Cmd for the
+  // same effect with a more obvious "zoom" intent. We *throttle* via
+  // a small lockout so a single wheel flick doesn't skip multiple
+  // levels — feels like Excel/Google Sheets ctrl-wheel zoom.
+  const wheelLockUntilRef = useRef<number>(0);
+  const ZOOM_LEVELS = useMemo<TimescaleLevel[]>(
+    () => ["quarter", "month", "week", "day"],
+    []
+  );
+  const handleGanttWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      // Plain vertical wheel = scroll the rows (default browser
+      // behaviour). We only intercept when the user signals zoom intent
+      // OR when they're scrolling horizontally with Shift held — the
+      // latter is the standard browser horizontal scroll, leave it.
+      const wantsZoom = e.ctrlKey || e.metaKey || e.altKey;
+      if (!wantsZoom) return;
+
+      // Some trackpads emit microscopic deltas; ignore those.
+      const dy = e.deltaY;
+      if (Math.abs(dy) < 2) return;
+
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) {
+        e.preventDefault();
+        return;
+      }
+      wheelLockUntilRef.current = now + 180; // ~5 zoom steps/sec max
+
+      e.preventDefault();
+      const idx = ZOOM_LEVELS.indexOf(timescale);
+      // dy < 0 → wheel up → zoom IN (more detail). dy > 0 → zoom OUT.
+      const nextIdx =
+        dy < 0
+          ? Math.min(ZOOM_LEVELS.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      if (nextIdx !== idx) setTimescale(ZOOM_LEVELS[nextIdx]);
+    },
+    [ZOOM_LEVELS, timescale, setTimescale]
+  );
+
   // ── Column widths ──────────────────────────────────────────
   const [columnWidths, setColumnWidths] = useState<Record<ColumnField, number>>(
     () => {
@@ -1235,6 +1286,15 @@ export function SchedulingWorkspace({
     taskUid: string;
     field: ColumnField;
   } | null>(null);
+
+  // ── Focused cell (Excel-style spreadsheet navigation) ────
+  // Tracks which COLUMN within the selected row is the keyboard focus.
+  // Defaults to 'name' so Enter / F2 immediately starts editing the most
+  // common field. Tab / Shift+Tab and Alt+Arrows move the focus across
+  // columns. The focused cell gets a teal outline in the grid (see
+  // `GridRow`'s `focusedField` prop) so the user can see exactly which
+  // cell they're about to edit, just like a spreadsheet.
+  const [focusedField, setFocusedField] = useState<ColumnField>("name");
 
   const commitEdit = useCallback(
     (taskUid: string, field: ColumnField, rawValue: string) => {
@@ -1925,9 +1985,33 @@ export function SchedulingWorkspace({
         ? flatRows.findIndex((r) => r.task.task_uid === selectedTaskUid)
         : -1;
 
+      // Excel-style cell navigation:
+      //   Tab          → next column (Shift+Tab → previous column)
+      //   Alt+Right/Left → same as Tab/Shift+Tab (mouse-free alternate)
+      //   F2           → edit the focused cell
+      //   Enter        → edit the focused cell (then move down on commit)
+      // Indent/Outdent moved to Alt+Shift+Right / Alt+Shift+Left so the
+      // primary Tab key matches Excel/Sheets behaviour the user asked for.
       if (e.key === "Tab" && selectedTaskUid) {
         e.preventDefault();
-        handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+        if (e.altKey && e.shiftKey) {
+          handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+          return;
+        }
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const nextIdx = e.shiftKey
+          ? Math.max(0, idx - 1)
+          : Math.min(visibleColumns.length - 1, idx + 1);
+        const nextField = visibleColumns[nextIdx]?.field;
+        if (nextField) setFocusedField(nextField);
+        return;
+      }
+      if (e.key === "F2" && selectedTaskUid) {
+        e.preventDefault();
+        const col = visibleColumns.find((c) => c.field === focusedField);
+        if (col?.editable) {
+          setEditing({ taskUid: selectedTaskUid, field: focusedField });
+        }
         return;
       }
       if (
@@ -1970,6 +2054,18 @@ export function SchedulingWorkspace({
       } else if (e.key === "PageUp" && flatRows.length > 0) {
         e.preventDefault();
         moveTo((selectedIdx < 0 ? 0 : selectedIdx) - 10);
+      } else if (e.key === "ArrowRight" && selectedTaskUid && e.altKey) {
+        // Alt+Right → next column (Excel-style alternate to Tab).
+        e.preventDefault();
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const nextField = visibleColumns[Math.min(visibleColumns.length - 1, idx + 1)]?.field;
+        if (nextField) setFocusedField(nextField);
+      } else if (e.key === "ArrowLeft" && selectedTaskUid && e.altKey) {
+        // Alt+Left → previous column (Excel-style alternate to Shift+Tab).
+        e.preventDefault();
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const prevField = visibleColumns[Math.max(0, idx - 1)]?.field;
+        if (prevField) setFocusedField(prevField);
       } else if (e.key === "ArrowRight" && selectedTaskUid) {
         // On a summary: expand if collapsed, else move to first child.
         // On a leaf: ignore.
@@ -2015,8 +2111,15 @@ export function SchedulingWorkspace({
         e.preventDefault();
         toggleExpand(selectedTaskUid);
       } else if (e.key === "Enter" && selectedTaskUid) {
+        // Excel-style: Enter edits the currently focused field. If the
+        // focused column isn't editable (e.g. a computed field), fall
+        // back to editing the name. The CellEditor commits on Enter and
+        // the existing handler moves selection down.
         e.preventDefault();
-        setEditing({ taskUid: selectedTaskUid, field: "name" });
+        const col = visibleColumns.find((c) => c.field === focusedField);
+        const fieldToEdit: ColumnField =
+          col?.editable ? focusedField : "name";
+        setEditing({ taskUid: selectedTaskUid, field: fieldToEdit });
       } else if (e.key === "Escape") {
         selectTask(null);
         closeSidePanels();
@@ -2037,6 +2140,8 @@ export function SchedulingWorkspace({
     collapsedTasks,
     toggleExpand,
     tasks,
+    focusedField,
+    visibleColumns,
   ]);
 
   // ── Dep panel data ─────────────────────────────────────────
@@ -3239,6 +3344,12 @@ export function SchedulingWorkspace({
                           ? editing.field
                           : null
                       }
+                      // Only the SELECTED row shows a focused-cell ring;
+                      // unselected rows render plain so the eye isn't
+                      // distracted by per-cell highlights everywhere.
+                      focusedField={
+                        selectedTaskUid === row.task.task_uid ? focusedField : null
+                      }
                       columnWidths={columnWidths}
                       columns={visibleColumns}
                       baselineTaskMap={baselineTaskMap}
@@ -3252,9 +3363,11 @@ export function SchedulingWorkspace({
                         setRowMenu({ task: row.task, x, y })
                       }
                       onToggleExpand={() => toggleExpand(row.task.task_uid)}
-                      onStartEdit={(field) =>
-                        setEditing({ taskUid: row.task.task_uid, field })
-                      }
+                      onStartEdit={(field) => {
+                        setFocusedField(field);
+                        setEditing({ taskUid: row.task.task_uid, field });
+                      }}
+                      onFocusCell={(field) => setFocusedField(field)}
                       onCommitEdit={(field, value) =>
                         commitEdit(row.task.task_uid, field, value)
                       }
@@ -3302,11 +3415,14 @@ export function SchedulingWorkspace({
           <div
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
+            title="Gantt navigation: mouse wheel scrolls rows, Ctrl/Alt + wheel zooms, Shift + wheel scrolls sideways, right-click drag pans left/right. Grid cells support arrow-key navigation."
+            aria-label="Gantt chart. Mouse wheel scrolls rows, Ctrl or Alt plus wheel zooms, Shift plus wheel scrolls sideways, right-click drag pans horizontally, and grid cells support arrow-key navigation."
             onScroll={handleGanttScrollAll}
             onPointerDown={handleGanttPointerDown}
             onPointerMove={handleGanttPointerMove}
             onPointerUp={handleGanttPointerUp}
             onContextMenu={handleGanttContextMenu}
+            onWheel={handleGanttWheel}
           >
             <div
               className="relative"

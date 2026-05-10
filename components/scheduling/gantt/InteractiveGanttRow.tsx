@@ -182,6 +182,11 @@ function buildBarSegments(
 
   const resolvedCalendar = resolveTaskCalendar(calendarData, task);
   const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
+  // Snap the cursor to LOCAL midnight of the start day so day boundaries
+  // line up with the on-screen column grid (which is also drawn at local
+  // midnight by `generateNonWorkingColumns`). The segment positions are
+  // measured FROM the bar's startMs, but each per-day boundary is at a
+  // local midnight, ensuring the visual break sits on the column edge.
   const cursor = new Date(startDate);
   cursor.setHours(0, 0, 0, 0);
   const endDay = new Date(finishDate);
@@ -189,7 +194,13 @@ function buildBarSegments(
 
   while (cursor <= endDay) {
     const dayStart = cursor.getTime();
-    const dayEnd = dayStart + MS_PER_DAY;
+    // dayEnd uses the next LOCAL midnight (not dayStart + 24h) so it
+    // survives DST transitions correctly. Without this, on a spring-
+    // forward day the segment would be 1h too long and the next day's
+    // segment would visually shift left by 1h.
+    const nextCursor = new Date(cursor);
+    nextCursor.setDate(nextCursor.getDate() + 1);
+    const dayEnd = nextCursor.getTime();
     const effectiveStart = Math.max(startMs, dayStart);
     const effectiveEnd = Math.min(finishMs, dayEnd);
 
@@ -197,12 +208,27 @@ function buildBarSegments(
       const working = resolvedCalendar
         ? isWorkingDay(cursor, resolvedCalendar)
         : isDayWorking(cursor, null, task);
-      const relX = ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay;
-      const w = Math.max(((effectiveEnd - effectiveStart) / MS_PER_DAY) * pxPerDay, 0.75);
+      // Round to whole pixels so the segment edges land exactly on the
+      // column-grid pixel boundaries. Sub-pixel positions caused the
+      // user-reported "bars look like they break between Th 7 and Fr 8
+      // instead of at Sa 9 / Su 10" — the segment edge was rendering
+      // at e.g. 12.4px while the Sat column edge was at 12px, leaving
+      // a one-pixel sliver mid-bar that read like a wrong break.
+      const relX = Math.round(
+        ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay
+      );
+      const segEnd = Math.round(
+        ((effectiveEnd - startMs) / MS_PER_DAY) * pxPerDay
+      );
+      const w = Math.max(segEnd - relX, 1);
       const last = segments[segments.length - 1];
 
       if (last && last.isWorking === working) {
-        last.w = Math.max(relX + w - last.relX, last.w);
+        // Extend the previous same-state segment so contiguous working
+        // (or non-working) days render as ONE continuous block. Always
+        // recompute width from the absolute end position so floating
+        // partial-day pieces can't leave a stray gap.
+        last.w = Math.max(segEnd - last.relX, last.w);
       } else {
         segments.push({
           relX,
@@ -212,7 +238,7 @@ function buildBarSegments(
       }
     }
 
-    cursor.setDate(cursor.getDate() + 1);
+    cursor.setTime(nextCursor.getTime());
   }
 
   return segments;
