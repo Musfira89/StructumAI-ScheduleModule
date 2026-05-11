@@ -76,6 +76,7 @@ export type DragMode = "move" | "resize-left" | "resize-right" | null;
 
 export interface DragState {
   taskUid: string;
+  taskUids?: string[];
   mode: DragMode;
   deltaX: number;
   origLeft: number;
@@ -102,8 +103,13 @@ interface InteractiveGanttRowProps {
   rowHeight?: number;
   barHeight?: number;
   barTopOffset?: number;
-  onSelect: () => void;
-  onDragStart: (taskUid: string, mode: DragMode, startX: number) => void;
+  onSelect: (event?: React.MouseEvent) => void;
+  onDragStart: (
+    taskUid: string,
+    mode: DragMode,
+    startX: number,
+    includeWithSelection?: boolean
+  ) => void;
   onConnectorDragStart: (taskUid: string, edge: "start" | "finish", clientX: number, clientY: number) => void;
   onConnectorDrop: (targetTaskUid: string, targetEdge: "start" | "finish") => void;
 }
@@ -275,10 +281,10 @@ function InteractiveGanttRowInner({
     // matching the client request to "right click drag to quickly
     // navigate left to right."
     if (e.button === 2 || e.button === 1) return;
-    if (isSummary || isMilestone) { onSelect(); return; }
+    if (isSummary || isMilestone) { onSelect(e); return; }
     e.stopPropagation();
     e.preventDefault();
-    onSelect();
+    onSelect(e);
 
     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
     const relX = e.clientX - rect.left;
@@ -287,7 +293,7 @@ function InteractiveGanttRowInner({
     if (relX <= EDGE_HIT_ZONE) mode = "resize-left";
     else if (relX >= rect.width - EDGE_HIT_ZONE) mode = "resize-right";
 
-    onDragStart(task.task_uid, mode, e.clientX);
+    onDragStart(task.task_uid, mode, e.clientX, e.ctrlKey || e.metaKey);
   }, [task.task_uid, isSummary, isMilestone, onSelect, onDragStart]);
 
   const handleConnectorMouseDown = useCallback((edge: "start" | "finish", e: React.MouseEvent) => {
@@ -313,13 +319,17 @@ function InteractiveGanttRowInner({
   // it skips layout, so the bar tracks the cursor with zero lag.
   let dragTranslateX = 0;
 
-  if (dragState && dragState.taskUid === task.task_uid) {
+  const isDragMember =
+    dragState?.taskUid === task.task_uid ||
+    Boolean(dragState?.taskUids?.includes(task.task_uid));
+
+  if (dragState && isDragMember) {
     if (dragState.mode === "move") {
       dragTranslateX = dragState.deltaX;        // applied as transform below
-    } else if (dragState.mode === "resize-left") {
+    } else if (dragState.taskUid === task.task_uid && dragState.mode === "resize-left") {
       barLeft  = dragState.origLeft + dragState.deltaX;
       barWidth = Math.max(dragState.origWidth - dragState.deltaX, pxPerDay * 0.5);
-    } else if (dragState.mode === "resize-right") {
+    } else if (dragState.taskUid === task.task_uid && dragState.mode === "resize-right") {
       barWidth = Math.max(dragState.origWidth + dragState.deltaX, pxPerDay * 0.5);
     }
   }
@@ -360,7 +370,7 @@ function InteractiveGanttRowInner({
       <div
         className="absolute"
         style={{ left: cx - size / 2, top: cy - size / 2 }}
-        onClick={(e) => { e.stopPropagation(); onSelect(); }}
+        onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         title={tooltip}
@@ -445,7 +455,7 @@ function InteractiveGanttRowInner({
       <div
         className="absolute cursor-pointer"
         style={{ left: barLeft, top: 0, width: barWidth, height: rowHeight }}
-        onClick={(e) => { e.stopPropagation(); onSelect(); }}
+        onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         title={tooltip}
@@ -555,7 +565,7 @@ function InteractiveGanttRowInner({
   // ══════════════════════════════════════════════════════════
   // NORMAL TASK BAR
   // ══════════════════════════════════════════════════════════
-  const isDragging = dragState?.taskUid === task.task_uid;
+  const isDragging = isDragMember;
   // Inspection/permit tasks keep their inspection color even on the
   // critical path so users can still distinguish them at a glance.
   const barColor = isInspection

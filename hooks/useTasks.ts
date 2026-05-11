@@ -240,6 +240,87 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
   });
 }
 
+export function useBulkMoveTasks(projectId: string, scheduleId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      moves: { task_uid: string; start_at: string }[]
+    ) => {
+      const response = await api.patch<
+        Envelope<{
+          tasks: Task[];
+          moved_task_uids: string[];
+          patches?: TaskPatch[];
+          dependencies?: Dependency[];
+        }>
+      >(`/projects/${projectId}/schedules/${scheduleId}/tasks`, {
+        action: "bulk_move",
+        moves,
+      });
+      return response.data.data;
+    },
+    onMutate: async (moves) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      const previousTasks =
+        queryClient.getQueryData<Task[]>(["tasks", projectId, scheduleId]) ?? [];
+
+      toast.loading(`Moving ${moves.length} task${moves.length === 1 ? "" : "s"}...`, {
+        id: "bulk-task-move",
+        description: "Recalculating successors and summary rollups once.",
+      });
+
+      const movesByUid = new Map(moves.map((move) => [move.task_uid, move]));
+      const optimisticTasks = previousTasks.map((task) => {
+        const move = movesByUid.get(task.task_uid);
+        if (!move || !task.start_at) return task;
+        const deltaMs =
+          new Date(move.start_at).getTime() - new Date(task.start_at).getTime();
+        return {
+          ...task,
+          start_at: move.start_at,
+          finish_at: task.finish_at
+            ? new Date(new Date(task.finish_at).getTime() + deltaMs).toISOString()
+            : task.finish_at,
+          constraint_type: "SNET",
+          constraint_date: move.start_at,
+          updated_at: new Date().toISOString(),
+        } as Task;
+      });
+
+      useTaskStore.getState().setTasks(optimisticTasks);
+      queryClient.setQueryData<Task[]>(
+        ["tasks", projectId, scheduleId],
+        optimisticTasks
+      );
+
+      return { previousTasks };
+    },
+    onSuccess: (data) => {
+      toast.dismiss("bulk-task-move");
+      useTaskStore.getState().setTasks(data.tasks);
+      queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+      applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
+      setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+      toast.success(`Moved ${data.moved_task_uids.length} task${data.moved_task_uids.length === 1 ? "" : "s"}`);
+    },
+    onError: (
+      error: any,
+      _moves,
+      context?: { previousTasks: Task[] }
+    ) => {
+      toast.dismiss("bulk-task-move");
+      if (context?.previousTasks?.length) {
+        useTaskStore.getState().setTasks(context.previousTasks);
+        queryClient.setQueryData<Task[]>(
+          ["tasks", projectId, scheduleId],
+          context.previousTasks
+        );
+      }
+      toast.error(error?.response?.data?.message ?? "Failed to move selected tasks");
+    },
+  });
+}
+
 export function useDeleteTask(projectId: string, scheduleId: string) {
   const queryClient = useQueryClient();
   return useMutation({

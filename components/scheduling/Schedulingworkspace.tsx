@@ -17,7 +17,14 @@
 //   Optional right panel: Dependency editor
 // ═══════════════════════════════════════════════════════════════
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import dynamic from "next/dynamic";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -56,6 +63,7 @@ import { useUIStore, type UndoEntry } from "@/lib/stores/ui-store";
 import { useUpdateSchedule } from "@/hooks/useSchedule";
 import {
   useUpdateTask,
+  useBulkMoveTasks,
   useUpdatePredecessors,
   useCreateTask,
   useDeleteTask,
@@ -542,6 +550,7 @@ export function SchedulingWorkspace({
   const setSaveStatus = useUIStore((s) => s.setSaveStatus);
 
   const updateTaskMutation = useUpdateTask(projectId, scheduleId);
+  const bulkMoveTasksMutation = useBulkMoveTasks(projectId, scheduleId);
   const updatePredsMutation = useUpdatePredecessors(projectId, scheduleId);
   const createTaskMutation = useCreateTask(projectId, scheduleId);
   const deleteTaskMutation = useDeleteTask(projectId, scheduleId);
@@ -662,6 +671,7 @@ export function SchedulingWorkspace({
   const activeGroupBy = activeView?.group_by;
   const isSaving =
     updateTaskMutation.isPending ||
+    bulkMoveTasksMutation.isPending ||
     updatePredsMutation.isPending ||
     createTaskMutation.isPending ||
     deleteTaskMutation.isPending ||
@@ -1575,6 +1585,18 @@ export function SchedulingWorkspace({
   );
 
   // ── Gantt interaction (drag, resize, connect) ──────────────
+  const handleGanttTaskSelect = useCallback(
+    (taskUid: string, event?: ReactMouseEvent) => {
+      if (event?.ctrlKey || event?.metaKey) {
+        toggleTaskSelection(taskUid);
+        selectTask(taskUid);
+        return;
+      }
+      selectAndRevealTask(taskUid, false);
+    },
+    [selectAndRevealTask, selectTask, toggleTaskSelection]
+  );
+
   const handleCommitMove = useCallback(
     (taskUid: string, newStartIso: string) => {
       const task = taskMap.get(taskUid);
@@ -1596,6 +1618,41 @@ export function SchedulingWorkspace({
       });
     },
     [taskMap, updateTaskMutation, pushUndo]
+  );
+
+  const handleCommitMoveMany = useCallback(
+    (moves: { taskUid: string; newStartIso: string }[]) => {
+      const validMoves = moves.filter((move) => {
+        const task = taskMap.get(move.taskUid);
+        return task && !task.is_summary && !task.is_milestone;
+      });
+      if (validMoves.length === 0) return;
+      if (validMoves.length === 1) {
+        handleCommitMove(validMoves[0].taskUid, validMoves[0].newStartIso);
+        return;
+      }
+
+      pushUndo({
+        type: "bulk-drag",
+        description: `Move ${validMoves.length} tasks`,
+        before: validMoves.map((move) => ({
+          taskUid: move.taskUid,
+          start_at: taskMap.get(move.taskUid)?.start_at ?? null,
+        })),
+        after: validMoves.map((move) => ({
+          taskUid: move.taskUid,
+          start_at: move.newStartIso,
+        })),
+      });
+
+      bulkMoveTasksMutation.mutate(
+        validMoves.map((move) => ({
+          task_uid: move.taskUid,
+          start_at: move.newStartIso,
+        }))
+      );
+    },
+    [bulkMoveTasksMutation, handleCommitMove, pushUndo, taskMap]
   );
 
   const handleCommitResize = useCallback(
@@ -1655,7 +1712,9 @@ export function SchedulingWorkspace({
     dateRange,
     pxPerDay,
     hoursPerDay: effectiveHoursPerDay,
+    selectedTaskUids,
     onCommitMove: handleCommitMove,
+    onCommitMoveMany: handleCommitMoveMany,
     onCommitResize: handleCommitResize,
     onCommitLink: handleCommitLink,
   });
@@ -1759,6 +1818,29 @@ export function SchedulingWorkspace({
           break;
         }
 
+        case "bulk-drag": {
+          const snapshots = Array.isArray(data) ? data : [];
+          const moves = snapshots
+            .map((snapshot) => {
+              const item = snapshot as Record<string, unknown>;
+              return item?.taskUid && item.start_at
+                ? {
+                    task_uid: item.taskUid as string,
+                    start_at: item.start_at as string,
+                  }
+                : null;
+            })
+            .filter(
+              (
+                move
+              ): move is { task_uid: string; start_at: string } => Boolean(move)
+            );
+          if (moves.length > 0) {
+            bulkMoveTasksMutation.mutate(moves);
+          }
+          break;
+        }
+
         case "link-create": {
           break;
         }
@@ -1793,7 +1875,7 @@ export function SchedulingWorkspace({
         }
       }
     },
-    [updateTaskMutation, createDepMutation, updateDepMutation]
+    [bulkMoveTasksMutation, updateTaskMutation, createDepMutation, updateDepMutation]
   );
 
   // ── Undo / Redo (Ctrl-Z / Ctrl-Y) ─────────────────────────
@@ -3415,8 +3497,8 @@ export function SchedulingWorkspace({
           <div
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
-            title="Gantt navigation: mouse wheel scrolls rows, Ctrl/Alt + wheel zooms, Shift + wheel scrolls sideways, right-click drag pans left/right. Grid cells support arrow-key navigation."
-            aria-label="Gantt chart. Mouse wheel scrolls rows, Ctrl or Alt plus wheel zooms, Shift plus wheel scrolls sideways, right-click drag pans horizontally, and grid cells support arrow-key navigation."
+            title="Gantt navigation: Ctrl-click task bars to multi-select, then drag any selected task bar to move the group. Mouse wheel scrolls rows, Ctrl/Alt + wheel zooms, Shift + wheel scrolls sideways, right-click drag pans left/right."
+            aria-label="Gantt chart. Control-click task bars to multi-select, then drag any selected task bar to move the group. Mouse wheel scrolls rows, Ctrl or Alt plus wheel zooms, Shift plus wheel scrolls sideways, and right-click drag pans horizontally."
             onScroll={handleGanttScrollAll}
             onPointerDown={handleGanttPointerDown}
             onPointerMove={handleGanttPointerMove}
@@ -3505,6 +3587,14 @@ export function SchedulingWorkspace({
               {virtualItems.map((vRow) => {
                 const row = flatRows[vRow.index];
                 if (!row) return null;
+                const isTaskSelected =
+                  selectedTaskUid === row.task.task_uid ||
+                  checkedTaskUidSet.has(row.task.task_uid);
+                const rowDragState =
+                  dragState?.taskUid === row.task.task_uid ||
+                  dragState?.taskUids?.includes(row.task.task_uid)
+                    ? dragState
+                    : null;
                 return (
                   <div
                     key={`bar-${row.task.task_uid}`}
@@ -3516,7 +3606,7 @@ export function SchedulingWorkspace({
                     }}
                   >
                     {/* Selection highlight behind bar */}
-                    {selectedTaskUid === row.task.task_uid && (
+                    {isTaskSelected && (
                       <div
                         className="absolute inset-0 pointer-events-none"
                         style={{ background: "var(--sched-selected)" }}
@@ -3535,22 +3625,18 @@ export function SchedulingWorkspace({
                       task={row.task}
                       dateRange={dateRange}
                       pxPerDay={pxPerDay}
-                      isSelected={selectedTaskUid === row.task.task_uid}
+                      isSelected={isTaskSelected}
                       isCritical={showCriticalPath && row.task.is_critical}
                       hasChildren={row.hasChildren}
-                      dragState={
-                        dragState?.taskUid === row.task.task_uid
-                          ? dragState
-                          : null
-                      }
+                      dragState={rowDragState}
                       isConnectorDragging={isConnectorDragging}
                       calendarData={
                         row.task.calendar_id
                           ? calendarsById.get(row.task.calendar_id) ?? effectiveDefaultCalendar ?? null
                           : effectiveDefaultCalendar ?? null
                       }
-                      onSelect={() =>
-                        selectAndRevealTask(row.task.task_uid, false)
+                      onSelect={(event) =>
+                        handleGanttTaskSelect(row.task.task_uid, event)
                       }
                       onDragStart={handleDragStart}
                       onConnectorDragStart={handleConnectorDragStart}
