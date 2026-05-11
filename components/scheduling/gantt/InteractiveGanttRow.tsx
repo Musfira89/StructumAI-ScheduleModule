@@ -284,6 +284,12 @@ function InteractiveGanttRowInner({
     if (isSummary || isMilestone) { onSelect(e); return; }
     e.stopPropagation();
     e.preventDefault();
+
+    if (e.ctrlKey || e.metaKey) {
+      onSelect(e);
+      return;
+    }
+
     onSelect(e);
 
     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -369,6 +375,7 @@ function InteractiveGanttRowInner({
     return (
       <div
         className="absolute"
+        data-gantt-bar="true"
         style={{ left: cx - size / 2, top: cy - size / 2 }}
         onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
@@ -454,6 +461,7 @@ function InteractiveGanttRowInner({
     return (
       <div
         className="absolute cursor-pointer"
+        data-gantt-bar="true"
         style={{ left: barLeft, top: 0, width: barWidth, height: rowHeight }}
         onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
@@ -592,6 +600,7 @@ function InteractiveGanttRowInner({
   return (
     <div
       className={`absolute select-none ${isDragging ? "z-30" : isSelected ? "z-10" : ""}`}
+      data-gantt-bar="true"
       style={{
         left: barLeft,
         top: barTopOffset,

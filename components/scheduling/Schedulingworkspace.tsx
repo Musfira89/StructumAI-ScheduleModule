@@ -149,6 +149,14 @@ interface FlatRow {
 type SortState = { field: ColumnField; direction: "asc" | "desc" } | null;
 type SidePanelTab = "details" | "progress" | "calendars" | "links" | null;
 
+type GanttMarquee = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+};
+
 interface FilterState {
   area: string;
   trade: string;
@@ -1105,6 +1113,8 @@ export function SchedulingWorkspace({
   const ganttBodyRef = useRef<HTMLDivElement>(null);
   const isSyncing = useRef(false);
   const ganttScrollRafRef = useRef<number | null>(null);
+  const ganttMarqueeRef = useRef<GanttMarquee | null>(null);
+  const [ganttMarquee, setGanttMarquee] = useState<GanttMarquee | null>(null);
 
   // Virtualizer: gantt scroll container drives vertical scroll
   const virtualizer = useVirtualizer({
@@ -1186,6 +1196,39 @@ export function SchedulingWorkspace({
   } | null>(null);
 
   const handleGanttPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 0) {
+      const target = e.target as HTMLElement;
+      const isTaskBar = Boolean(target.closest("[data-gantt-bar='true']"));
+      const wantsMarquee = (e.ctrlKey || e.metaKey) && !isTaskBar;
+      if (wantsMarquee) {
+        const gantt = ganttBodyRef.current;
+        if (!gantt) return;
+        const rect = gantt.getBoundingClientRect();
+        const nextMarquee: GanttMarquee = {
+          pointerId: e.pointerId,
+          startX: e.clientX - rect.left + gantt.scrollLeft,
+          startY: e.clientY - rect.top + gantt.scrollTop,
+          currentX: e.clientX - rect.left + gantt.scrollLeft,
+          currentY: e.clientY - rect.top + gantt.scrollTop,
+        };
+        e.preventDefault();
+        ganttMarqueeRef.current = nextMarquee;
+        setGanttMarquee(nextMarquee);
+        clearSelectedTasks();
+        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        (e.currentTarget as HTMLDivElement).style.cursor = "crosshair";
+        return;
+      }
+
+      if (
+        selectedTaskUids.length > 0 &&
+        !isTaskBar
+      ) {
+        clearSelectedTasks();
+      }
+      return;
+    }
+
     // button 1 = middle-click, button 2 = right-click
     if (e.button !== 1 && e.button !== 2) return;
     const gantt = ganttBodyRef.current;
@@ -1199,9 +1242,24 @@ export function SchedulingWorkspace({
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "grabbing";
-  }, []);
+  }, [clearSelectedTasks, selectedTaskUids.length]);
 
   const handleGanttPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const marquee = ganttMarqueeRef.current;
+    if (marquee && marquee.pointerId === e.pointerId) {
+      const gantt = ganttBodyRef.current;
+      if (!gantt) return;
+      const rect = gantt.getBoundingClientRect();
+      const nextMarquee = {
+        ...marquee,
+        currentX: e.clientX - rect.left + gantt.scrollLeft,
+        currentY: e.clientY - rect.top + gantt.scrollTop,
+      };
+      ganttMarqueeRef.current = nextMarquee;
+      setGanttMarquee(nextMarquee);
+      return;
+    }
+
     const pan = ganttPanRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
     const dx = e.clientX - pan.startX;
@@ -1211,12 +1269,93 @@ export function SchedulingWorkspace({
   }, []);
 
   const handleGanttPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const marquee = ganttMarqueeRef.current;
+    if (marquee && marquee.pointerId === e.pointerId) {
+      const left = Math.min(marquee.startX, marquee.currentX);
+      const right = Math.max(marquee.startX, marquee.currentX);
+      const top = Math.min(marquee.startY, marquee.currentY);
+      const bottom = Math.max(marquee.startY, marquee.currentY);
+      const marqueePxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
+      const marqueeDateRangeTasks = [
+        ...flatRows.map((row) => ({
+          start_at: row.task.start_at,
+          finish_at: row.task.finish_at,
+        })),
+        ...(showBaseline
+          ? (baselineSnapshot?.tasks ?? [])
+              .filter((baselineTask) =>
+                flatRows.some(
+                  (row) => row.task.task_uid === baselineTask.task_uid
+                )
+              )
+              .map((baselineTask) => ({
+                start_at: baselineTask.baseline_start,
+                finish_at: baselineTask.baseline_finish,
+              }))
+          : []),
+      ];
+      const marqueeDateRange = computeDateRange(
+        new Date(projectStartDate),
+        marqueeDateRangeTasks,
+        marqueePxPerDay
+      );
+      const selectedUids = flatRows
+        .filter((row, index) => {
+          if (
+            row.hasChildren ||
+            row.task.is_summary ||
+            row.task.is_milestone ||
+            !row.task.start_at ||
+            !row.task.finish_at
+          ) {
+            return false;
+          }
+          const rowTop = index * ROW_HEIGHT;
+          const rowBottom = rowTop + ROW_HEIGHT;
+          if (rowBottom < top || rowTop > bottom) return false;
+
+          const barLeft = dateToX(
+            new Date(row.task.start_at),
+            marqueeDateRange.refStart,
+            marqueePxPerDay
+          );
+          const barRight = dateToX(
+            new Date(row.task.finish_at),
+            marqueeDateRange.refStart,
+            marqueePxPerDay
+          );
+          return barRight >= left && barLeft <= right;
+        })
+        .map((row) => row.task.task_uid);
+
+      clearSelectedTasks();
+      if (selectedUids.length > 0) {
+        checkTasks(selectedUids);
+        selectTask(selectedUids[selectedUids.length - 1]);
+      }
+
+      ganttMarqueeRef.current = null;
+      setGanttMarquee(null);
+      (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+      (e.currentTarget as HTMLDivElement).style.cursor = "";
+      return;
+    }
+
     const pan = ganttPanRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
     (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "";
     ganttPanRef.current = null;
-  }, []);
+  }, [
+    checkTasks,
+    clearSelectedTasks,
+    baselineSnapshot,
+    flatRows,
+    projectStartDate,
+    selectTask,
+    showBaseline,
+    timescale,
+  ]);
 
   const handleGanttContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     // Only suppress browser context menu when a real drag occurred —
@@ -1649,10 +1788,11 @@ export function SchedulingWorkspace({
         validMoves.map((move) => ({
           task_uid: move.taskUid,
           start_at: move.newStartIso,
-        }))
+        })),
+        { onSettled: () => clearSelectedTasks() }
       );
     },
-    [bulkMoveTasksMutation, handleCommitMove, pushUndo, taskMap]
+    [bulkMoveTasksMutation, clearSelectedTasks, handleCommitMove, pushUndo, taskMap]
   );
 
   const handleCommitResize = useCallback(
@@ -1882,6 +2022,10 @@ export function SchedulingWorkspace({
   useEffect(() => {
     const handleUndoRedo = (e: KeyboardEvent) => {
       if (editing) return;
+      if (e.key === "Escape" && selectedTaskUids.length > 0) {
+        clearSelectedTasks();
+        return;
+      }
       const isCtrlZ = (e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey;
       const isCtrlY =
         (e.ctrlKey || e.metaKey) &&
@@ -1902,7 +2046,14 @@ export function SchedulingWorkspace({
 
     window.addEventListener("keydown", handleUndoRedo);
     return () => window.removeEventListener("keydown", handleUndoRedo);
-  }, [applyUndoEntry, editing, redo, undo]);
+  }, [
+    applyUndoEntry,
+    clearSelectedTasks,
+    editing,
+    redo,
+    selectedTaskUids.length,
+    undo,
+  ]);
 
   // ── Keyboard navigation ────────────────────────────────────
   const handleIndentOutdent = useCallback(
@@ -3497,8 +3648,8 @@ export function SchedulingWorkspace({
           <div
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
-            title="Gantt navigation: Ctrl-click task bars to multi-select, then drag any selected task bar to move the group. Mouse wheel scrolls rows, Ctrl/Alt + wheel zooms, Shift + wheel scrolls sideways, right-click drag pans left/right."
-            aria-label="Gantt chart. Control-click task bars to multi-select, then drag any selected task bar to move the group. Mouse wheel scrolls rows, Ctrl or Alt plus wheel zooms, Shift plus wheel scrolls sideways, and right-click drag pans horizontally."
+            title="Gantt navigation: Ctrl-click bars to multi-select, or Ctrl-drag empty chart space to box-select many bars. Drag a selected bar to move the group; it deselects after save. Ctrl/Alt + wheel zooms."
+            aria-label="Gantt chart. Control-click task bars to multi-select, or Control-drag empty chart space to box-select many task bars. Drag a selected bar to move the group; it deselects after save. Control or Alt plus wheel zooms."
             onScroll={handleGanttScrollAll}
             onPointerDown={handleGanttPointerDown}
             onPointerMove={handleGanttPointerMove}
@@ -3561,6 +3712,21 @@ export function SchedulingWorkspace({
                   }}
                 />
               ))}
+
+              {ganttMarquee && (
+                <div
+                  className="pointer-events-none absolute z-30 rounded-sm"
+                  style={{
+                    left: Math.min(ganttMarquee.startX, ganttMarquee.currentX),
+                    top: Math.min(ganttMarquee.startY, ganttMarquee.currentY),
+                    width: Math.abs(ganttMarquee.currentX - ganttMarquee.startX),
+                    height: Math.abs(ganttMarquee.currentY - ganttMarquee.startY),
+                    background: "rgba(45,189,182,0.12)",
+                    border: "1px solid rgba(45,189,182,0.85)",
+                    boxShadow: "0 0 0 1px rgba(45,189,182,0.18)",
+                  }}
+                />
+              )}
 
               {/* Today line */}
               {showTodayLine && todayX > 0 && todayX < ganttCanvasWidth && (
