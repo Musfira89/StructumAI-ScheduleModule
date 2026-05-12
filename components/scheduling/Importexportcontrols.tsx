@@ -317,7 +317,14 @@ export function ImportExportControls({
     if (taskUids.length > 0) {
       params.set("task_uids", taskUids.join(","));
     }
-    return `/schedule/${projectId}/${scheduleId}/report?${params.toString()}`;
+    const query = params.toString();
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname.replace(/\/$/, "");
+      const reportPath = currentPath.endsWith("/report") ? currentPath : `${currentPath}/report`;
+      return `${reportPath}?${query}`;
+    }
+
+    return `/schedule/${encodeURIComponent(projectId)}/${encodeURIComponent(scheduleId)}/report?${query}`;
   }
 
   /* ── API: upload preview ── */

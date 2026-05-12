@@ -51,8 +51,25 @@ export const templatesRepository = {
     return rows[0] ? mapTemplate(rows[0]) : null;
   },
 
+  async findVisibleById(tenantId: string, templateId: string): Promise<ScheduleTemplate | null> {
+    const builtin = BUILTIN_TEMPLATES.find((template) => template.id === templateId);
+    if (builtin) return builtin;
+    const { rows } = await queryDb(
+      `
+        SELECT *
+        FROM schedule_templates
+        WHERE id = $1
+          AND tenant_id = $2
+        LIMIT 1
+      `,
+      [templateId, tenantId]
+    );
+    return rows[0] ? mapTemplate(rows[0]) : null;
+  },
+
   async createFromSchedule(
     tenantId: string,
+    projectId: string,
     scheduleId: string,
     input: ScheduleTemplateCreate
   ): Promise<ScheduleTemplate> {
@@ -62,10 +79,12 @@ export const templatesRepository = {
           SELECT *
           FROM schedules
           WHERE id = $1
+            AND tenant_id = $2
+            AND project_id = $3
             AND archived_at IS NULL
           LIMIT 1
         `,
-        [scheduleId]
+        [scheduleId, tenantId, projectId]
       );
       if (!scheduleResult.rows[0]) throw new Error("Schedule not found");
 
@@ -196,7 +215,7 @@ export const templatesRepository = {
     return withTransaction(async (client) => {
       const template =
         BUILTIN_TEMPLATES.find((item) => item.id === templateId) ??
-        (await this.findById(templateId));
+        (await this.findVisibleById(tenantId, templateId));
       if (!template) throw new Error("Template not found");
 
       const scheduleId = uuidv4();
@@ -312,14 +331,15 @@ export const templatesRepository = {
     });
   },
 
-  async remove(templateId: string): Promise<boolean> {
+  async remove(tenantId: string, templateId: string): Promise<boolean> {
     const { rowCount } = await queryDb(
       `
         DELETE FROM schedule_templates
         WHERE id = $1
+          AND tenant_id = $2
           AND is_builtin = false
       `,
-      [templateId]
+      [templateId, tenantId]
     );
     return Boolean(rowCount);
   },
