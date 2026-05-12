@@ -420,12 +420,12 @@ export function ImportExportControls({
     setLastExportUrl(null);
     const scopeLabel = getScopeLabel(scope);
     const { detailPages, modeLabel } = getPdfMode(scope, taskUids.length);
-    toast.loading(
-      exportFormat === "pdf"
-        ? "Preparing printable report…"
-        : "Preparing your export…",
-      { id: "export-loading", duration: Infinity }
-    );
+    if (exportFormat !== "pdf") {
+      toast.loading("Preparing your export…", {
+        id: "export-loading",
+        duration: Infinity,
+      });
+    }
     try {
       if (exportFormat === "pdf") {
         const reportUrl = buildPdfReportUrl(taskUids, scope, detailPages);
@@ -439,7 +439,6 @@ export function ImportExportControls({
           modeLabel,
           themeLabel: pdfThemeMode === "light" ? "Light" : "Dark",
         });
-        toast.dismiss("export-loading");
         toast.success("Printable report ready. Review it, then print or save as PDF.");
       } else {
         const res = await api.post<ApiEnvelope<ExportResult>>(
