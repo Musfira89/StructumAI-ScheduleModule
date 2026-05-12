@@ -17,7 +17,14 @@
 //   Optional right panel: Dependency editor
 // ═══════════════════════════════════════════════════════════════
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import dynamic from "next/dynamic";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -56,6 +63,7 @@ import { useUIStore, type UndoEntry } from "@/lib/stores/ui-store";
 import { useUpdateSchedule } from "@/hooks/useSchedule";
 import {
   useUpdateTask,
+  useBulkMoveTasks,
   useUpdatePredecessors,
   useCreateTask,
   useDeleteTask,
@@ -141,6 +149,14 @@ interface FlatRow {
 
 type SortState = { field: ColumnField; direction: "asc" | "desc" } | null;
 type SidePanelTab = "details" | "progress" | "calendars" | "links" | null;
+
+type GanttMarquee = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+};
 
 interface FilterState {
   area: string;
@@ -543,6 +559,7 @@ export function SchedulingWorkspace({
   const setSaveStatus = useUIStore((s) => s.setSaveStatus);
 
   const updateTaskMutation = useUpdateTask(projectId, scheduleId);
+  const bulkMoveTasksMutation = useBulkMoveTasks(projectId, scheduleId);
   const updatePredsMutation = useUpdatePredecessors(projectId, scheduleId);
   const createTaskMutation = useCreateTask(projectId, scheduleId);
   const deleteTaskMutation = useDeleteTask(projectId, scheduleId);
@@ -663,6 +680,7 @@ export function SchedulingWorkspace({
   const activeGroupBy = activeView?.group_by;
   const isSaving =
     updateTaskMutation.isPending ||
+    bulkMoveTasksMutation.isPending ||
     updatePredsMutation.isPending ||
     createTaskMutation.isPending ||
     deleteTaskMutation.isPending ||
@@ -692,6 +710,14 @@ export function SchedulingWorkspace({
   useEffect(() => {
     setThresholdInput(String(thresholdDays));
   }, [thresholdDays]);
+
+  useEffect(() => {
+    toast.info("Scheduling navigation tip", {
+      description:
+        "Use arrow keys to move cells. Use Ctrl/Alt + mouse wheel over the Gantt to zoom.",
+      duration: 5000,
+    });
+  }, [scheduleId]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -1088,6 +1114,8 @@ export function SchedulingWorkspace({
   const ganttBodyRef = useRef<HTMLDivElement>(null);
   const isSyncing = useRef(false);
   const ganttScrollRafRef = useRef<number | null>(null);
+  const ganttMarqueeRef = useRef<GanttMarquee | null>(null);
+  const [ganttMarquee, setGanttMarquee] = useState<GanttMarquee | null>(null);
 
   // Virtualizer: gantt scroll container drives vertical scroll
   const virtualizer = useVirtualizer({
@@ -1169,6 +1197,39 @@ export function SchedulingWorkspace({
   } | null>(null);
 
   const handleGanttPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 0) {
+      const target = e.target as HTMLElement;
+      const isTaskBar = Boolean(target.closest("[data-gantt-bar='true']"));
+      const wantsMarquee = (e.ctrlKey || e.metaKey) && !isTaskBar;
+      if (wantsMarquee) {
+        const gantt = ganttBodyRef.current;
+        if (!gantt) return;
+        const rect = gantt.getBoundingClientRect();
+        const nextMarquee: GanttMarquee = {
+          pointerId: e.pointerId,
+          startX: e.clientX - rect.left + gantt.scrollLeft,
+          startY: e.clientY - rect.top + gantt.scrollTop,
+          currentX: e.clientX - rect.left + gantt.scrollLeft,
+          currentY: e.clientY - rect.top + gantt.scrollTop,
+        };
+        e.preventDefault();
+        ganttMarqueeRef.current = nextMarquee;
+        setGanttMarquee(nextMarquee);
+        clearSelectedTasks();
+        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        (e.currentTarget as HTMLDivElement).style.cursor = "crosshair";
+        return;
+      }
+
+      if (
+        selectedTaskUids.length > 0 &&
+        !isTaskBar
+      ) {
+        clearSelectedTasks();
+      }
+      return;
+    }
+
     // button 1 = middle-click, button 2 = right-click
     if (e.button !== 1 && e.button !== 2) return;
     const gantt = ganttBodyRef.current;
@@ -1182,9 +1243,24 @@ export function SchedulingWorkspace({
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "grabbing";
-  }, []);
+  }, [clearSelectedTasks, selectedTaskUids.length]);
 
   const handleGanttPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const marquee = ganttMarqueeRef.current;
+    if (marquee && marquee.pointerId === e.pointerId) {
+      const gantt = ganttBodyRef.current;
+      if (!gantt) return;
+      const rect = gantt.getBoundingClientRect();
+      const nextMarquee = {
+        ...marquee,
+        currentX: e.clientX - rect.left + gantt.scrollLeft,
+        currentY: e.clientY - rect.top + gantt.scrollTop,
+      };
+      ganttMarqueeRef.current = nextMarquee;
+      setGanttMarquee(nextMarquee);
+      return;
+    }
+
     const pan = ganttPanRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
     const dx = e.clientX - pan.startX;
@@ -1194,12 +1270,93 @@ export function SchedulingWorkspace({
   }, []);
 
   const handleGanttPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const marquee = ganttMarqueeRef.current;
+    if (marquee && marquee.pointerId === e.pointerId) {
+      const left = Math.min(marquee.startX, marquee.currentX);
+      const right = Math.max(marquee.startX, marquee.currentX);
+      const top = Math.min(marquee.startY, marquee.currentY);
+      const bottom = Math.max(marquee.startY, marquee.currentY);
+      const marqueePxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
+      const marqueeDateRangeTasks = [
+        ...flatRows.map((row) => ({
+          start_at: row.task.start_at,
+          finish_at: row.task.finish_at,
+        })),
+        ...(showBaseline
+          ? (baselineSnapshot?.tasks ?? [])
+              .filter((baselineTask) =>
+                flatRows.some(
+                  (row) => row.task.task_uid === baselineTask.task_uid
+                )
+              )
+              .map((baselineTask) => ({
+                start_at: baselineTask.baseline_start,
+                finish_at: baselineTask.baseline_finish,
+              }))
+          : []),
+      ];
+      const marqueeDateRange = computeDateRange(
+        new Date(projectStartDate),
+        marqueeDateRangeTasks,
+        marqueePxPerDay
+      );
+      const selectedUids = flatRows
+        .filter((row, index) => {
+          if (
+            row.hasChildren ||
+            row.task.is_summary ||
+            row.task.is_milestone ||
+            !row.task.start_at ||
+            !row.task.finish_at
+          ) {
+            return false;
+          }
+          const rowTop = index * ROW_HEIGHT;
+          const rowBottom = rowTop + ROW_HEIGHT;
+          if (rowBottom < top || rowTop > bottom) return false;
+
+          const barLeft = dateToX(
+            new Date(row.task.start_at),
+            marqueeDateRange.refStart,
+            marqueePxPerDay
+          );
+          const barRight = dateToX(
+            new Date(row.task.finish_at),
+            marqueeDateRange.refStart,
+            marqueePxPerDay
+          );
+          return barRight >= left && barLeft <= right;
+        })
+        .map((row) => row.task.task_uid);
+
+      clearSelectedTasks();
+      if (selectedUids.length > 0) {
+        checkTasks(selectedUids);
+        selectTask(selectedUids[selectedUids.length - 1]);
+      }
+
+      ganttMarqueeRef.current = null;
+      setGanttMarquee(null);
+      (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+      (e.currentTarget as HTMLDivElement).style.cursor = "";
+      return;
+    }
+
     const pan = ganttPanRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
     (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "";
     ganttPanRef.current = null;
-  }, []);
+  }, [
+    checkTasks,
+    clearSelectedTasks,
+    baselineSnapshot,
+    flatRows,
+    projectStartDate,
+    selectTask,
+    showBaseline,
+    timescale,
+  ]);
 
   const handleGanttContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     // Only suppress browser context menu when a real drag occurred —
@@ -1208,6 +1365,49 @@ export function SchedulingWorkspace({
       e.preventDefault();
     }
   }, []);
+
+  // ── Mouse-wheel zoom on the Gantt timeline ────────────────────
+  // Scrolling the wheel while pointer is over the Gantt cycles the
+  // timescale (quarter ↔ month ↔ week ↔ day). Hold Ctrl/Cmd for the
+  // same effect with a more obvious "zoom" intent. We *throttle* via
+  // a small lockout so a single wheel flick doesn't skip multiple
+  // levels — feels like Excel/Google Sheets ctrl-wheel zoom.
+  const wheelLockUntilRef = useRef<number>(0);
+  const ZOOM_LEVELS = useMemo<TimescaleLevel[]>(
+    () => ["quarter", "month", "week", "day"],
+    []
+  );
+  const handleGanttWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      // Plain vertical wheel = scroll the rows (default browser
+      // behaviour). We only intercept when the user signals zoom intent
+      // OR when they're scrolling horizontally with Shift held — the
+      // latter is the standard browser horizontal scroll, leave it.
+      const wantsZoom = e.ctrlKey || e.metaKey || e.altKey;
+      if (!wantsZoom) return;
+
+      // Some trackpads emit microscopic deltas; ignore those.
+      const dy = e.deltaY;
+      if (Math.abs(dy) < 2) return;
+
+      const now = Date.now();
+      if (now < wheelLockUntilRef.current) {
+        e.preventDefault();
+        return;
+      }
+      wheelLockUntilRef.current = now + 180; // ~5 zoom steps/sec max
+
+      e.preventDefault();
+      const idx = ZOOM_LEVELS.indexOf(timescale);
+      // dy < 0 → wheel up → zoom IN (more detail). dy > 0 → zoom OUT.
+      const nextIdx =
+        dy < 0
+          ? Math.min(ZOOM_LEVELS.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      if (nextIdx !== idx) setTimescale(ZOOM_LEVELS[nextIdx]);
+    },
+    [ZOOM_LEVELS, timescale, setTimescale]
+  );
 
   // ── Column widths ──────────────────────────────────────────
   const [columnWidths, setColumnWidths] = useState<Record<ColumnField, number>>(
@@ -1236,6 +1436,15 @@ export function SchedulingWorkspace({
     taskUid: string;
     field: ColumnField;
   } | null>(null);
+
+  // ── Focused cell (Excel-style spreadsheet navigation) ────
+  // Tracks which COLUMN within the selected row is the keyboard focus.
+  // Defaults to 'name' so Enter / F2 immediately starts editing the most
+  // common field. Tab / Shift+Tab and Alt+Arrows move the focus across
+  // columns. The focused cell gets a teal outline in the grid (see
+  // `GridRow`'s `focusedField` prop) so the user can see exactly which
+  // cell they're about to edit, just like a spreadsheet.
+  const [focusedField, setFocusedField] = useState<ColumnField>("name");
 
   const commitEdit = useCallback(
     (taskUid: string, field: ColumnField, rawValue: string) => {
@@ -1516,6 +1725,18 @@ export function SchedulingWorkspace({
   );
 
   // ── Gantt interaction (drag, resize, connect) ──────────────
+  const handleGanttTaskSelect = useCallback(
+    (taskUid: string, event?: ReactMouseEvent) => {
+      if (event?.ctrlKey || event?.metaKey) {
+        toggleTaskSelection(taskUid);
+        selectTask(taskUid);
+        return;
+      }
+      selectAndRevealTask(taskUid, false);
+    },
+    [selectAndRevealTask, selectTask, toggleTaskSelection]
+  );
+
   const handleCommitMove = useCallback(
     (taskUid: string, newStartIso: string) => {
       const task = taskMap.get(taskUid);
@@ -1537,6 +1758,42 @@ export function SchedulingWorkspace({
       });
     },
     [taskMap, updateTaskMutation, pushUndo]
+  );
+
+  const handleCommitMoveMany = useCallback(
+    (moves: { taskUid: string; newStartIso: string }[]) => {
+      const validMoves = moves.filter((move) => {
+        const task = taskMap.get(move.taskUid);
+        return task && !task.is_summary && !task.is_milestone;
+      });
+      if (validMoves.length === 0) return;
+      if (validMoves.length === 1) {
+        handleCommitMove(validMoves[0].taskUid, validMoves[0].newStartIso);
+        return;
+      }
+
+      pushUndo({
+        type: "bulk-drag",
+        description: `Move ${validMoves.length} tasks`,
+        before: validMoves.map((move) => ({
+          taskUid: move.taskUid,
+          start_at: taskMap.get(move.taskUid)?.start_at ?? null,
+        })),
+        after: validMoves.map((move) => ({
+          taskUid: move.taskUid,
+          start_at: move.newStartIso,
+        })),
+      });
+
+      bulkMoveTasksMutation.mutate(
+        validMoves.map((move) => ({
+          task_uid: move.taskUid,
+          start_at: move.newStartIso,
+        })),
+        { onSettled: () => clearSelectedTasks() }
+      );
+    },
+    [bulkMoveTasksMutation, clearSelectedTasks, handleCommitMove, pushUndo, taskMap]
   );
 
   const handleCommitResize = useCallback(
@@ -1596,7 +1853,9 @@ export function SchedulingWorkspace({
     dateRange,
     pxPerDay,
     hoursPerDay: effectiveHoursPerDay,
+    selectedTaskUids,
     onCommitMove: handleCommitMove,
+    onCommitMoveMany: handleCommitMoveMany,
     onCommitResize: handleCommitResize,
     onCommitLink: handleCommitLink,
   });
@@ -1700,6 +1959,29 @@ export function SchedulingWorkspace({
           break;
         }
 
+        case "bulk-drag": {
+          const snapshots = Array.isArray(data) ? data : [];
+          const moves = snapshots
+            .map((snapshot) => {
+              const item = snapshot as Record<string, unknown>;
+              return item?.taskUid && item.start_at
+                ? {
+                    task_uid: item.taskUid as string,
+                    start_at: item.start_at as string,
+                  }
+                : null;
+            })
+            .filter(
+              (
+                move
+              ): move is { task_uid: string; start_at: string } => Boolean(move)
+            );
+          if (moves.length > 0) {
+            bulkMoveTasksMutation.mutate(moves);
+          }
+          break;
+        }
+
         case "link-create": {
           break;
         }
@@ -1734,13 +2016,17 @@ export function SchedulingWorkspace({
         }
       }
     },
-    [updateTaskMutation, createDepMutation, updateDepMutation]
+    [bulkMoveTasksMutation, updateTaskMutation, createDepMutation, updateDepMutation]
   );
 
   // ── Undo / Redo (Ctrl-Z / Ctrl-Y) ─────────────────────────
   useEffect(() => {
     const handleUndoRedo = (e: KeyboardEvent) => {
       if (editing) return;
+      if (e.key === "Escape" && selectedTaskUids.length > 0) {
+        clearSelectedTasks();
+        return;
+      }
       const isCtrlZ = (e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey;
       const isCtrlY =
         (e.ctrlKey || e.metaKey) &&
@@ -1761,7 +2047,14 @@ export function SchedulingWorkspace({
 
     window.addEventListener("keydown", handleUndoRedo);
     return () => window.removeEventListener("keydown", handleUndoRedo);
-  }, [applyUndoEntry, editing, redo, undo]);
+  }, [
+    applyUndoEntry,
+    clearSelectedTasks,
+    editing,
+    redo,
+    selectedTaskUids.length,
+    undo,
+  ]);
 
   // ── Keyboard navigation ────────────────────────────────────
   const handleIndentOutdent = useCallback(
@@ -1926,9 +2219,33 @@ export function SchedulingWorkspace({
         ? flatRows.findIndex((r) => r.task.task_uid === selectedTaskUid)
         : -1;
 
+      // Excel-style cell navigation:
+      //   Tab          → next column (Shift+Tab → previous column)
+      //   Alt+Right/Left → same as Tab/Shift+Tab (mouse-free alternate)
+      //   F2           → edit the focused cell
+      //   Enter        → edit the focused cell (then move down on commit)
+      // Indent/Outdent moved to Alt+Shift+Right / Alt+Shift+Left so the
+      // primary Tab key matches Excel/Sheets behaviour the user asked for.
       if (e.key === "Tab" && selectedTaskUid) {
         e.preventDefault();
-        handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+        if (e.altKey && e.shiftKey) {
+          handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+          return;
+        }
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const nextIdx = e.shiftKey
+          ? Math.max(0, idx - 1)
+          : Math.min(visibleColumns.length - 1, idx + 1);
+        const nextField = visibleColumns[nextIdx]?.field;
+        if (nextField) setFocusedField(nextField);
+        return;
+      }
+      if (e.key === "F2" && selectedTaskUid) {
+        e.preventDefault();
+        const col = visibleColumns.find((c) => c.field === focusedField);
+        if (col?.editable) {
+          setEditing({ taskUid: selectedTaskUid, field: focusedField });
+        }
         return;
       }
       if (
@@ -1971,6 +2288,18 @@ export function SchedulingWorkspace({
       } else if (e.key === "PageUp" && flatRows.length > 0) {
         e.preventDefault();
         moveTo((selectedIdx < 0 ? 0 : selectedIdx) - 10);
+      } else if (e.key === "ArrowRight" && selectedTaskUid && e.altKey) {
+        // Alt+Right → next column (Excel-style alternate to Tab).
+        e.preventDefault();
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const nextField = visibleColumns[Math.min(visibleColumns.length - 1, idx + 1)]?.field;
+        if (nextField) setFocusedField(nextField);
+      } else if (e.key === "ArrowLeft" && selectedTaskUid && e.altKey) {
+        // Alt+Left → previous column (Excel-style alternate to Shift+Tab).
+        e.preventDefault();
+        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
+        const prevField = visibleColumns[Math.max(0, idx - 1)]?.field;
+        if (prevField) setFocusedField(prevField);
       } else if (e.key === "ArrowRight" && selectedTaskUid) {
         // On a summary: expand if collapsed, else move to first child.
         // On a leaf: ignore.
@@ -2016,8 +2345,15 @@ export function SchedulingWorkspace({
         e.preventDefault();
         toggleExpand(selectedTaskUid);
       } else if (e.key === "Enter" && selectedTaskUid) {
+        // Excel-style: Enter edits the currently focused field. If the
+        // focused column isn't editable (e.g. a computed field), fall
+        // back to editing the name. The CellEditor commits on Enter and
+        // the existing handler moves selection down.
         e.preventDefault();
-        setEditing({ taskUid: selectedTaskUid, field: "name" });
+        const col = visibleColumns.find((c) => c.field === focusedField);
+        const fieldToEdit: ColumnField =
+          col?.editable ? focusedField : "name";
+        setEditing({ taskUid: selectedTaskUid, field: fieldToEdit });
       } else if (e.key === "Escape") {
         selectTask(null);
         closeSidePanels();
@@ -2038,6 +2374,8 @@ export function SchedulingWorkspace({
     collapsedTasks,
     toggleExpand,
     tasks,
+    focusedField,
+    visibleColumns,
   ]);
 
   // ── Dep panel data ─────────────────────────────────────────
@@ -3249,6 +3587,12 @@ export function SchedulingWorkspace({
                           ? editing.field
                           : null
                       }
+                      // Only the SELECTED row shows a focused-cell ring;
+                      // unselected rows render plain so the eye isn't
+                      // distracted by per-cell highlights everywhere.
+                      focusedField={
+                        selectedTaskUid === row.task.task_uid ? focusedField : null
+                      }
                       columnWidths={columnWidths}
                       columns={visibleColumns}
                       baselineTaskMap={baselineTaskMap}
@@ -3262,9 +3606,11 @@ export function SchedulingWorkspace({
                         setRowMenu({ task: row.task, x, y })
                       }
                       onToggleExpand={() => toggleExpand(row.task.task_uid)}
-                      onStartEdit={(field) =>
-                        setEditing({ taskUid: row.task.task_uid, field })
-                      }
+                      onStartEdit={(field) => {
+                        setFocusedField(field);
+                        setEditing({ taskUid: row.task.task_uid, field });
+                      }}
+                      onFocusCell={(field) => setFocusedField(field)}
                       onCommitEdit={(field, value) =>
                         commitEdit(row.task.task_uid, field, value)
                       }
@@ -3312,11 +3658,14 @@ export function SchedulingWorkspace({
           <div
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
+            title="Gantt navigation: Ctrl-click bars to multi-select, or Ctrl-drag empty chart space to box-select many bars. Drag a selected bar to move the group; it deselects after save. Ctrl/Alt + wheel zooms."
+            aria-label="Gantt chart. Control-click task bars to multi-select, or Control-drag empty chart space to box-select many task bars. Drag a selected bar to move the group; it deselects after save. Control or Alt plus wheel zooms."
             onScroll={handleGanttScrollAll}
             onPointerDown={handleGanttPointerDown}
             onPointerMove={handleGanttPointerMove}
             onPointerUp={handleGanttPointerUp}
             onContextMenu={handleGanttContextMenu}
+            onWheel={handleGanttWheel}
           >
             <div
               className="relative"
@@ -3374,6 +3723,21 @@ export function SchedulingWorkspace({
                 />
               ))}
 
+              {ganttMarquee && (
+                <div
+                  className="pointer-events-none absolute z-30 rounded-sm"
+                  style={{
+                    left: Math.min(ganttMarquee.startX, ganttMarquee.currentX),
+                    top: Math.min(ganttMarquee.startY, ganttMarquee.currentY),
+                    width: Math.abs(ganttMarquee.currentX - ganttMarquee.startX),
+                    height: Math.abs(ganttMarquee.currentY - ganttMarquee.startY),
+                    background: "rgba(45,189,182,0.12)",
+                    border: "1px solid rgba(45,189,182,0.85)",
+                    boxShadow: "0 0 0 1px rgba(45,189,182,0.18)",
+                  }}
+                />
+              )}
+
               {/* Today line */}
               {showTodayLine && todayX > 0 && todayX < ganttCanvasWidth && (
                 <div
@@ -3399,6 +3763,14 @@ export function SchedulingWorkspace({
               {virtualItems.map((vRow) => {
                 const row = flatRows[vRow.index];
                 if (!row) return null;
+                const isTaskSelected =
+                  selectedTaskUid === row.task.task_uid ||
+                  checkedTaskUidSet.has(row.task.task_uid);
+                const rowDragState =
+                  dragState?.taskUid === row.task.task_uid ||
+                  dragState?.taskUids?.includes(row.task.task_uid)
+                    ? dragState
+                    : null;
                 return (
                   <div
                     key={`bar-${row.task.task_uid}`}
@@ -3410,7 +3782,7 @@ export function SchedulingWorkspace({
                     }}
                   >
                     {/* Selection highlight behind bar */}
-                    {selectedTaskUid === row.task.task_uid && (
+                    {isTaskSelected && (
                       <div
                         className="absolute inset-0 pointer-events-none"
                         style={{ background: "var(--sched-selected)" }}
@@ -3429,22 +3801,18 @@ export function SchedulingWorkspace({
                       task={row.task}
                       dateRange={dateRange}
                       pxPerDay={pxPerDay}
-                      isSelected={selectedTaskUid === row.task.task_uid}
+                      isSelected={isTaskSelected}
                       isCritical={showCriticalPath && row.task.is_critical}
                       hasChildren={row.hasChildren}
-                      dragState={
-                        dragState?.taskUid === row.task.task_uid
-                          ? dragState
-                          : null
-                      }
+                      dragState={rowDragState}
                       isConnectorDragging={isConnectorDragging}
                       calendarData={
                         row.task.calendar_id
                           ? calendarsById.get(row.task.calendar_id) ?? effectiveDefaultCalendar ?? null
                           : effectiveDefaultCalendar ?? null
                       }
-                      onSelect={() =>
-                        selectAndRevealTask(row.task.task_uid, false)
+                      onSelect={(event) =>
+                        handleGanttTaskSelect(row.task.task_uid, event)
                       }
                       onDragStart={handleDragStart}
                       onConnectorDragStart={handleConnectorDragStart}

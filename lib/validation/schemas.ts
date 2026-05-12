@@ -187,6 +187,19 @@ export const reorderSchema = z.object({
   ).min(1),
 });
 
+export const bulkMoveTasksSchema = z.object({
+  action: z.literal("bulk_move"),
+  moves: z
+    .array(
+      z.object({
+        task_uid: uuid,
+        start_at: z.string().datetime({ offset: true }),
+      })
+    )
+    .min(1)
+    .max(200),
+});
+
 // ── Views ──────────────────────────────────────────────────────
 
 export const createViewSchema = z.object({

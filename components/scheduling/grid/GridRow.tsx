@@ -25,6 +25,11 @@ interface GridRowProps {
   hasChildren: boolean;
   isExpanded: boolean;
   editingField: ColumnField | null;
+  /** Excel-style cell-level focus. When non-null, the cell at that
+   *  column gets a teal outline so the user can see which cell is
+   *  about to be edited by Enter / F2. Pass `null` to disable
+   *  per-cell highlighting (e.g. for non-selected rows). */
+  focusedField?: ColumnField | null;
   columnWidths: Record<ColumnField, number>;
   columns?: ColumnDef[];
   baselineTaskMap?: Map<string, ScheduleBaselineTask>;
@@ -35,6 +40,8 @@ interface GridRowProps {
   onContextMenu?: (x: number, y: number) => void;
   onToggleExpand: () => void;
   onStartEdit: (field: ColumnField) => void;
+  /** Fired when the user clicks a cell to give it Excel-style cell focus. */
+  onFocusCell?: (field: ColumnField) => void;
   onCommitEdit: (field: ColumnField, value: string) => void;
   onCancelEdit: () => void;
   hoursPerDay: number;
@@ -50,6 +57,7 @@ function GridRowInner({
   hasChildren,
   isExpanded,
   editingField,
+  focusedField = null,
   columnWidths,
   columns = GRID_COLUMNS,
   baselineTaskMap,
@@ -58,6 +66,7 @@ function GridRowInner({
   onContextMenu,
   onToggleExpand,
   onStartEdit,
+  onFocusCell,
   onCommitEdit,
   onCancelEdit,
   hoursPerDay,
@@ -276,6 +285,11 @@ function GridRowInner({
         const isNameCell = col.field === "name";
         const rawValue = getValue(col.field);
         const { color, fontWeight } = cellColor(col.field, rawValue);
+        // Excel-style cell focus ring: only highlight when (a) the row
+        // is selected AND (b) this column matches the workspace's
+        // tracked focusedField. Drawn as an inset box-shadow so the
+        // grid layout never shifts when focus moves.
+        const isCellFocused = focusedField === col.field;
 
         return (
           <div
@@ -294,10 +308,24 @@ function GridRowInner({
                   : col.align === "center"
                   ? "center"
                   : "flex-start",
+              boxShadow: isCellFocused && !isEditing
+                ? "inset 0 0 0 2px var(--brand-teal)"
+                : undefined,
+              background: isCellFocused && !isEditing
+                ? "rgba(45,189,182,0.08)"
+                : undefined,
+              transition: "box-shadow 80ms ease, background 80ms ease",
+            }}
+            onClick={(e) => {
+              // Single-click → focus this cell (Excel-like) AND select the row.
+              // The row's parent onClick still runs because we don't stop
+              // propagation here — that's deliberate.
+              if (onFocusCell) onFocusCell(col.field);
             }}
             onDoubleClick={(e) => {
               if (col.editable && !isEditing) {
                 e.stopPropagation();
+                if (onFocusCell) onFocusCell(col.field);
                 onStartEdit(col.field);
               }
             }}

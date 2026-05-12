@@ -25,7 +25,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
 
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   const { projectId, scheduleId } = await params;
-  return tasksController.reorderByDate(req, projectId, scheduleId);
+  return tasksController.patch(req, projectId, scheduleId);
 }
 
 export async function DELETE(req: NextRequest, { params }: RouteParams) {

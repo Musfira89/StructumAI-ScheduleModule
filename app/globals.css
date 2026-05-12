@@ -1042,6 +1042,14 @@
        /* Larger hit-area for the OS scrollbar in WebKit so 100+ tasks
           remain comfortably reachable. */
        scrollbar-gutter: stable;
+       /* Fix for Edge / Chromium: flex children default to min-height:auto
+          which prevents the element from shrinking and hides the scrollbar.
+          Setting min-height:0 lets the browser honour overflow:auto and
+          show vertical scrollbars when task list exceeds visible height. */
+       min-height: 0;
+       /* Explicit pan axes so the browser recognises this element as a
+          scroll container on touch/precision-trackpad in Edge. */
+       touch-action: pan-x pan-y;
      }
      .scheduler-gantt-body::-webkit-scrollbar { width: 12px; height: 12px; }
      .scheduler-gantt-body::-webkit-scrollbar-thumb {

@@ -76,6 +76,7 @@ export type DragMode = "move" | "resize-left" | "resize-right" | null;
 
 export interface DragState {
   taskUid: string;
+  taskUids?: string[];
   mode: DragMode;
   deltaX: number;
   origLeft: number;
@@ -102,8 +103,13 @@ interface InteractiveGanttRowProps {
   rowHeight?: number;
   barHeight?: number;
   barTopOffset?: number;
-  onSelect: () => void;
-  onDragStart: (taskUid: string, mode: DragMode, startX: number) => void;
+  onSelect: (event?: React.MouseEvent) => void;
+  onDragStart: (
+    taskUid: string,
+    mode: DragMode,
+    startX: number,
+    includeWithSelection?: boolean
+  ) => void;
   onConnectorDragStart: (taskUid: string, edge: "start" | "finish", clientX: number, clientY: number) => void;
   onConnectorDrop: (targetTaskUid: string, targetEdge: "start" | "finish") => void;
 }
@@ -182,6 +188,11 @@ function buildBarSegments(
 
   const resolvedCalendar = resolveTaskCalendar(calendarData, task);
   const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
+  // Snap the cursor to LOCAL midnight of the start day so day boundaries
+  // line up with the on-screen column grid (which is also drawn at local
+  // midnight by `generateNonWorkingColumns`). The segment positions are
+  // measured FROM the bar's startMs, but each per-day boundary is at a
+  // local midnight, ensuring the visual break sits on the column edge.
   const cursor = new Date(startDate);
   cursor.setHours(0, 0, 0, 0);
   const endDay = new Date(finishDate);
@@ -189,7 +200,13 @@ function buildBarSegments(
 
   while (cursor <= endDay) {
     const dayStart = cursor.getTime();
-    const dayEnd = dayStart + MS_PER_DAY;
+    // dayEnd uses the next LOCAL midnight (not dayStart + 24h) so it
+    // survives DST transitions correctly. Without this, on a spring-
+    // forward day the segment would be 1h too long and the next day's
+    // segment would visually shift left by 1h.
+    const nextCursor = new Date(cursor);
+    nextCursor.setDate(nextCursor.getDate() + 1);
+    const dayEnd = nextCursor.getTime();
     const effectiveStart = Math.max(startMs, dayStart);
     const effectiveEnd = Math.min(finishMs, dayEnd);
 
@@ -197,12 +214,27 @@ function buildBarSegments(
       const working = resolvedCalendar
         ? isWorkingDay(cursor, resolvedCalendar)
         : isDayWorking(cursor, null, task);
-      const relX = ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay;
-      const w = Math.max(((effectiveEnd - effectiveStart) / MS_PER_DAY) * pxPerDay, 0.75);
+      // Round to whole pixels so the segment edges land exactly on the
+      // column-grid pixel boundaries. Sub-pixel positions caused the
+      // user-reported "bars look like they break between Th 7 and Fr 8
+      // instead of at Sa 9 / Su 10" — the segment edge was rendering
+      // at e.g. 12.4px while the Sat column edge was at 12px, leaving
+      // a one-pixel sliver mid-bar that read like a wrong break.
+      const relX = Math.round(
+        ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay
+      );
+      const segEnd = Math.round(
+        ((effectiveEnd - startMs) / MS_PER_DAY) * pxPerDay
+      );
+      const w = Math.max(segEnd - relX, 1);
       const last = segments[segments.length - 1];
 
       if (last && last.isWorking === working) {
-        last.w = Math.max(relX + w - last.relX, last.w);
+        // Extend the previous same-state segment so contiguous working
+        // (or non-working) days render as ONE continuous block. Always
+        // recompute width from the absolute end position so floating
+        // partial-day pieces can't leave a stray gap.
+        last.w = Math.max(segEnd - last.relX, last.w);
       } else {
         segments.push({
           relX,
@@ -212,7 +244,7 @@ function buildBarSegments(
       }
     }
 
-    cursor.setDate(cursor.getDate() + 1);
+    cursor.setTime(nextCursor.getTime());
   }
 
   return segments;
@@ -249,10 +281,16 @@ function InteractiveGanttRowInner({
     // matching the client request to "right click drag to quickly
     // navigate left to right."
     if (e.button === 2 || e.button === 1) return;
-    if (isSummary || isMilestone) { onSelect(); return; }
+    if (isSummary || isMilestone) { onSelect(e); return; }
     e.stopPropagation();
     e.preventDefault();
-    onSelect();
+
+    if (e.ctrlKey || e.metaKey) {
+      onSelect(e);
+      return;
+    }
+
+    onSelect(e);
 
     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
     const relX = e.clientX - rect.left;
@@ -261,7 +299,7 @@ function InteractiveGanttRowInner({
     if (relX <= EDGE_HIT_ZONE) mode = "resize-left";
     else if (relX >= rect.width - EDGE_HIT_ZONE) mode = "resize-right";
 
-    onDragStart(task.task_uid, mode, e.clientX);
+    onDragStart(task.task_uid, mode, e.clientX, e.ctrlKey || e.metaKey);
   }, [task.task_uid, isSummary, isMilestone, onSelect, onDragStart]);
 
   const handleConnectorMouseDown = useCallback((edge: "start" | "finish", e: React.MouseEvent) => {
@@ -287,13 +325,17 @@ function InteractiveGanttRowInner({
   // it skips layout, so the bar tracks the cursor with zero lag.
   let dragTranslateX = 0;
 
-  if (dragState && dragState.taskUid === task.task_uid) {
+  const isDragMember =
+    dragState?.taskUid === task.task_uid ||
+    Boolean(dragState?.taskUids?.includes(task.task_uid));
+
+  if (dragState && isDragMember) {
     if (dragState.mode === "move") {
       dragTranslateX = dragState.deltaX;        // applied as transform below
-    } else if (dragState.mode === "resize-left") {
+    } else if (dragState.taskUid === task.task_uid && dragState.mode === "resize-left") {
       barLeft  = dragState.origLeft + dragState.deltaX;
       barWidth = Math.max(dragState.origWidth - dragState.deltaX, pxPerDay * 0.5);
-    } else if (dragState.mode === "resize-right") {
+    } else if (dragState.taskUid === task.task_uid && dragState.mode === "resize-right") {
       barWidth = Math.max(dragState.origWidth + dragState.deltaX, pxPerDay * 0.5);
     }
   }
@@ -333,8 +375,9 @@ function InteractiveGanttRowInner({
     return (
       <div
         className="absolute"
+        data-gantt-bar="true"
         style={{ left: cx - size / 2, top: cy - size / 2 }}
-        onClick={(e) => { e.stopPropagation(); onSelect(); }}
+        onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         title={tooltip}
@@ -418,8 +461,9 @@ function InteractiveGanttRowInner({
     return (
       <div
         className="absolute cursor-pointer"
+        data-gantt-bar="true"
         style={{ left: barLeft, top: 0, width: barWidth, height: rowHeight }}
-        onClick={(e) => { e.stopPropagation(); onSelect(); }}
+        onClick={(e) => { e.stopPropagation(); onSelect(e); }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         title={tooltip}
@@ -529,7 +573,7 @@ function InteractiveGanttRowInner({
   // ══════════════════════════════════════════════════════════
   // NORMAL TASK BAR
   // ══════════════════════════════════════════════════════════
-  const isDragging = dragState?.taskUid === task.task_uid;
+  const isDragging = isDragMember;
   // Inspection/permit tasks keep their inspection color even on the
   // critical path so users can still distinguish them at a glance.
   const barColor = isInspection
@@ -556,6 +600,7 @@ function InteractiveGanttRowInner({
   return (
     <div
       className={`absolute select-none ${isDragging ? "z-30" : isSelected ? "z-10" : ""}`}
+      data-gantt-bar="true"
       style={{
         left: barLeft,
         top: barTopOffset,

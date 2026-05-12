@@ -10,7 +10,11 @@ import {
   apiUnprocessable,
   getRequestContext,
 } from "@/lib/api-response";
-import { createTaskSchema, updateTaskSchema } from "@/lib/validation/schemas";
+import {
+  bulkMoveTasksSchema,
+  createTaskSchema,
+  updateTaskSchema,
+} from "@/lib/validation/schemas";
 import { tasksRepository } from "@/services/repositories/tasks.repository";
 import { dependenciesRepository } from "@/services/repositories/dependencies.repository";
 import { schedulesRepository } from "@/services/repositories/schedules.repository";
@@ -336,6 +340,91 @@ export const tasksController = {
   // Preserves the parent-child hierarchy: children are sorted
   // by start_at within their parent group. Summaries sort by
   // the earliest start_at among their descendants.
+  async patch(req: NextRequest, projectId: string, scheduleId: string) {
+    const body = await req.json().catch(() => ({}));
+    if (body?.action === "bulk_move") {
+      return tasksController.bulkMove(req, projectId, scheduleId, body);
+    }
+    return tasksController.reorderByDate(req, projectId, scheduleId);
+  },
+
+  async bulkMove(
+    req: NextRequest,
+    projectId: string,
+    scheduleId: string,
+    body: unknown
+  ) {
+    try {
+      const ctx = getRequestContext(req);
+      const data = bulkMoveTasksSchema.parse(body);
+
+      const schedule = await schedulesRepository.findByProjectAndId(
+        ctx.tenantId,
+        projectId,
+        scheduleId
+      );
+      if (!schedule) return apiNotFound("Schedule");
+
+      const movesByTask = new Map<string, { task_uid: string; start_at: string }>();
+      for (const move of data.moves) {
+        movesByTask.set(move.task_uid, move);
+      }
+      const moves = Array.from(movesByTask.values());
+
+      const scheduleTasks = await tasksRepository.findBySchedule(scheduleId);
+      const scheduleTaskMap = new Map(
+        scheduleTasks.map((task) => [task.task_uid, task])
+      );
+      const parentTaskUids = new Set(
+        scheduleTasks
+          .map((task) => task.parent_id)
+          .filter((parentId): parentId is string => Boolean(parentId))
+      );
+      const invalidMove = moves.find((move) => {
+        const task = scheduleTaskMap.get(move.task_uid);
+        return (
+          !task ||
+          task.is_summary ||
+          task.is_milestone ||
+          parentTaskUids.has(move.task_uid)
+        );
+      });
+      if (invalidMove) {
+        return apiUnprocessable(
+          "Only regular task bars can be relocated. Summary tasks and milestones are driven by schedule logic.",
+          "INVALID_BULK_MOVE"
+        );
+      }
+
+      const updated = await tasksRepository.bulkMoveStartDates(scheduleId, moves);
+      if (updated.length !== moves.length) {
+        return apiUnprocessable(
+          "One or more selected tasks could not be moved. Reload the schedule and try again.",
+          "BULK_MOVE_PARTIAL"
+        );
+      }
+
+      const recalcResult = await recalculateSchedule(scheduleId);
+      const updatedDeps = await dependenciesRepository.findBySchedule(scheduleId);
+      const updatedTasks = await tasksRepository.findBySchedule(scheduleId);
+
+      return apiSuccess(
+        {
+          tasks: updatedTasks,
+          moved_task_uids: moves.map((move) => move.task_uid),
+          patches: recalcResult.patches,
+          dependencies: updatedDeps,
+          affected_task_uids: recalcResult.affectedTaskUids,
+          warnings: recalcResult.warnings,
+        },
+        `Moved ${moves.length} task(s)`
+      );
+    } catch (err) {
+      if (err instanceof ZodError) return apiValidationError(err);
+      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+    }
+  },
+
   async reorderByDate(req: NextRequest, projectId: string, scheduleId: string) {
     try {
       const ctx = getRequestContext(req);

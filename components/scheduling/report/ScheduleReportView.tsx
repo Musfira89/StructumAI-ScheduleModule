@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Diamond, Loader2, Search } from "lucide-react";
 import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
-import { computeWbs, formatGridDate } from "@/lib/grid-helpers";
+import { formatGridDate } from "@/lib/grid-helpers";
 import {
   computeDateRange,
   generateNonWorkingColumns,
@@ -18,16 +18,15 @@ import type { Calendar, Dependency, Task, TimescaleLevel } from "@/types";
 
 const GUTTER = 0;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const REPORT_ROW_HEIGHT = 34;
-const REPORT_BAR_HEIGHT = 22;
+const REPORT_ROW_HEIGHT = 32;
+const REPORT_BAR_HEIGHT = 20;
 const REPORT_BAR_TOP_OFFSET = 6;
-const FIRST_PAGE_ROWS = 30;
-const CONTINUATION_PAGE_ROWS = 32;
-const REPORT_RIGHT_LABEL_BUFFER = 240;
-
+const FIRST_PAGE_ROWS = 32;
+const CONTINUATION_PAGE_ROWS = 34;
 // Minimum table column width used in print CSS (matches tableWidth lower bound)
-const PRINT_TABLE_WIDTH = 292;
+const PRINT_TABLE_WIDTH = 220;
 const EMBEDDED_REPORT_SHEET_WIDTH = 1560;
+const REPORT_GRID_ID_WIDTH = 30;
 
 type SearchParamsRecord = Record<string, string | string[] | undefined>;
 
@@ -127,8 +126,8 @@ function formatRangeLabel(start: Date, end: Date) {
   return `${startLabel} - ${endLabel}`;
 }
 
-function getReportDrawableWidth(ganttWidth: number) {
-  return Math.max(420, ganttWidth - REPORT_RIGHT_LABEL_BUFFER);
+function getReportTimelineWidth(ganttWidth: number) {
+  return Math.max(420, ganttWidth);
 }
 
 function computeOverviewRange(
@@ -139,18 +138,26 @@ function computeOverviewRange(
 ): ComputedRange {
   const basePxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
   const dateRange = computeDateRange(new Date(scheduleStart), tasks, basePxPerDay);
+  // Reports need a little right-side breathing room because task labels sit
+  // outside short bars, and print/PDF clipping is less forgiving than the web
+  // scroller. Keep it modest so we do not reintroduce blank report space.
+  if (timescale === "day" || timescale === "week") {
+    dateRange.refEnd = new Date(dateRange.refEnd);
+    dateRange.refEnd.setDate(dateRange.refEnd.getDate() + (timescale === "day" ? 10 : 7));
+    dateRange.refEnd.setHours(23, 59, 59, 999);
+  }
   const totalDays = Math.max(
     1,
     Math.ceil((dateRange.refEnd.getTime() - dateRange.refStart.getTime()) / DAY_MS)
   );
-  const drawableWidth = getReportDrawableWidth(ganttWidth);
-  const pxPerDay = drawableWidth / totalDays;
+  const timelineWidth = getReportTimelineWidth(ganttWidth);
+  const pxPerDay = timelineWidth / totalDays;
   return {
     pxPerDay,
     dateRange: {
       refStart: dateRange.refStart,
       refEnd: dateRange.refEnd,
-      totalWidth: Math.ceil(drawableWidth),
+      totalWidth: Math.ceil(timelineWidth),
     },
   };
 }
@@ -166,9 +173,9 @@ function computeWindowRange(
   const refEnd = new Date(end);
   refEnd.setHours(23, 59, 59, 999);
   const totalDays = Math.max(1, Math.ceil((refEnd.getTime() - refStart.getTime()) / DAY_MS));
-  const drawableWidth = getReportDrawableWidth(ganttWidth);
-  const pxPerDay = drawableWidth / totalDays;
-  const totalWidth = Math.ceil(totalDays * pxPerDay);
+  const timelineWidth = getReportTimelineWidth(ganttWidth);
+  const pxPerDay = timelineWidth / totalDays;
+  const totalWidth = Math.ceil(timelineWidth);
   return {
     pxPerDay,
     dateRange: { refStart, refEnd, totalWidth },
@@ -295,7 +302,7 @@ function ReportTableRow({
       className="schedule-report-table-row"
       style={{
         display: "grid",
-        gridTemplateColumns: "34px 48px minmax(0, 1fr)",
+        gridTemplateColumns: `${REPORT_GRID_ID_WIDTH}px minmax(0, 1fr)`,
         minHeight: REPORT_ROW_HEIGHT,
         alignItems: "center",
         background: rowBackground,
@@ -303,7 +310,7 @@ function ReportTableRow({
     >
       <div
         style={{
-          padding: "0 10px",
+          padding: "0 6px",
           color: "var(--text-tertiary)",
           fontSize: 12,
           textAlign: "right",
@@ -313,21 +320,12 @@ function ReportTableRow({
       </div>
       <div
         style={{
-          padding: "0 8px",
-          color: "var(--text-tertiary)",
-          fontSize: 12,
-        }}
-      >
-        {computeWbs(task.task_uid, allTasks)}
-      </div>
-      <div
-        style={{
           display: "flex",
           alignItems: "center",
           gap: 6,
           minWidth: 0,
-          padding: "0 12px",
-          paddingLeft: 12 + indent,
+          padding: "0 10px",
+          paddingLeft: 10 + indent,
           color: textColor,
           fontSize: 13,
           fontWeight: isSummary ? 700 : 500,
@@ -469,7 +467,7 @@ export function ScheduleReportView({
     return Math.max(1200, Math.min(1600, viewportWidth - horizontalPadding));
   }, [embedded, viewportWidth]);
   const tableWidth = useMemo(
-    () => Math.max(292, Math.min(344, Math.round(sheetWidth * 0.235))),
+    () => Math.max(220, Math.min(260, Math.round(sheetWidth * 0.15))),
     [sheetWidth]
   );
   const ganttWidth = useMemo(
@@ -582,17 +580,24 @@ export function ScheduleReportView({
       {pages.map((page, pageIndex) => {
         const rowIndexMap = buildRowIndexMap(page.rows);
         const totalHeight = page.rows.length * REPORT_ROW_HEIGHT;
-        const reportCanvasWidth = Math.max(
-          page.dateRange.totalWidth + REPORT_RIGHT_LABEL_BUFFER,
-          ganttWidth
-        ) + 2;
-        const renderDateRange = {
+        const ganttViewportWidth = ganttWidth;
+        const totalDays = Math.max(
+          1,
+          Math.ceil(
+            (page.dateRange.refEnd.getTime() - page.dateRange.refStart.getTime()) /
+              DAY_MS
+          )
+        );
+        const timelineWidth = Math.max(420, ganttViewportWidth);
+        const renderPxPerDay = timelineWidth / totalDays;
+        const renderDateRange: GanttDateRange = {
           ...page.dateRange,
-          totalWidth: reportCanvasWidth,
+          totalWidth: Math.ceil(timelineWidth),
         };
+        const reportCanvasWidth = timelineWidth;
         const nonWorkingColumns = generateNonWorkingColumns(
-          page.dateRange,
-          page.pxPerDay,
+          renderDateRange,
+          renderPxPerDay,
           defaultCalendar
         );
         return (
@@ -711,7 +716,7 @@ export function ScheduleReportView({
               className="schedule-report-grid"
               style={{
                 display: "grid",
-                gridTemplateColumns: `${tableWidth}px ${ganttWidth}px`,
+                gridTemplateColumns: `${tableWidth}px ${ganttViewportWidth}px`,
                 gap: GUTTER,
                 alignItems: "stretch",
                 border: "1px solid var(--border-default)",
@@ -731,7 +736,7 @@ export function ScheduleReportView({
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "34px 48px minmax(0, 1fr)",
+                    gridTemplateColumns: `${REPORT_GRID_ID_WIDTH}px minmax(0, 1fr)`,
                     alignItems: "center",
                     minHeight: 48,
                     background: "var(--bg-grid-header)",
@@ -743,9 +748,8 @@ export function ScheduleReportView({
                     letterSpacing: "0.05em",
                   }}
                 >
-                  <div style={{ padding: "0 10px", textAlign: "right" }}>ID</div>
-                  <div style={{ padding: "0 8px" }}>WBS</div>
-                  <div style={{ padding: "0 12px" }}>Task Name</div>
+                  <div style={{ padding: "0 6px", textAlign: "right" }}>ID</div>
+                  <div style={{ padding: "0 10px" }}>Task Name</div>
                 </div>
                 <div>
                   {page.rows.map((task, index) => (
@@ -767,17 +771,28 @@ export function ScheduleReportView({
                   overflowX: embedded ? "auto" : "hidden",
                   overflowY: "hidden",
                   background: "var(--bg-grid)",
+                  scrollbarGutter: embedded ? "stable both-edges" : undefined,
+                  overscrollBehaviorX: "contain",
                 }}
               >
                 <div
+                  className="schedule-report-gantt-canvas"
+                  style={{
+                    width: reportCanvasWidth,
+                    minWidth: reportCanvasWidth,
+                  }}
+                >
+                <div
                   className="scheduler-gantt-header"
-                  style={{ width: reportCanvasWidth, minWidth: reportCanvasWidth }}
+                  style={{ width: timelineWidth, minWidth: timelineWidth }}
                 >
                   <GanttTimescaleHeader
                     dateRange={renderDateRange}
                     zoom={page.timescale}
                     scrollLeft={0}
-                    viewportWidth={reportCanvasWidth}
+                    viewportWidth={timelineWidth}
+                    pxPerDayOverride={renderPxPerDay}
+                    compactDayLabels={page.timescale === "day"}
                     calendar={defaultCalendar}
                   />
                 </div>
@@ -816,10 +831,20 @@ export function ScheduleReportView({
                     />
                   ))}
 
-                  {/* ── Non-working column overlays (rendered AFTER row backgrounds
-                      so they composite on top of zebra stripes and summary rows).
-                      Opacity is intentionally higher than on-screen so the shading
-                      reads clearly even over alternating row colours. ── */}
+                  {/* ── Non-working column hint (very subtle) ──
+                      Per client request, do NOT paint a heavy grey
+                      vertical stripe behind the bars — it looked ugly
+                      and competed with the bar colour for attention.
+                      Instead we paint the very lightest possible tint
+                      (light theme) or a barely-darker shade (dark
+                      theme) so the user gets a quiet visual reference
+                      WITHOUT a hard rectangle. The actual visual
+                      "break" is communicated by the bars themselves
+                      via `buildBarSegments` in InteractiveGanttRow,
+                      which segments task / summary bars exactly at
+                      non-working day boundaries. Holidays keep a
+                      slightly stronger red tint because they're
+                      meaningful exceptions worth noticing.            ── */}
                   {nonWorkingColumns.map((col, index) => (
                     <div
                       key={`${page.key}-nw-${index}`}
@@ -831,8 +856,12 @@ export function ScheduleReportView({
                         height: totalHeight,
                         background:
                           col.reason === "holiday" || col.reason === "exception"
-                            ? "repeating-linear-gradient(180deg, rgba(248,113,113,0.12) 0px, rgba(248,113,113,0.12) 36px, rgba(248,113,113,0.06) 36px, rgba(248,113,113,0.06) 72px)"
-                            : "repeating-linear-gradient(180deg, var(--gantt-nonworking-a) 0px, var(--gantt-nonworking-a) 36px, var(--gantt-nonworking-b) 36px, var(--gantt-nonworking-b) 72px)",
+                            ? theme === "light"
+                              ? "rgba(248,113,113,0.10)"
+                              : "rgba(248,113,113,0.18)"
+                            : theme === "light"
+                            ? "rgba(15,23,42,0.025)"
+                            : "rgba(15,23,42,0.11)",
                         pointerEvents: "none",
                         zIndex: 1,
                       }}
@@ -862,10 +891,10 @@ export function ScheduleReportView({
                       tasks={page.rows}
                       taskMap={taskMap}
                       dateRange={renderDateRange}
-                      pxPerDay={page.pxPerDay}
+                      pxPerDay={renderPxPerDay}
                       rowIndexMap={rowIndexMap}
                       totalHeight={totalHeight}
-                      totalWidth={reportCanvasWidth}
+                      totalWidth={timelineWidth}
                       showCriticalPath={showCriticalPath}
                       rowHeight={REPORT_ROW_HEIGHT}
                       barHeight={REPORT_BAR_HEIGHT}
@@ -888,7 +917,7 @@ export function ScheduleReportView({
                       <InteractiveGanttRow
                         task={task}
                         dateRange={renderDateRange}
-                        pxPerDay={page.pxPerDay}
+                        pxPerDay={renderPxPerDay}
                         isSelected={false}
                         isCritical={showCriticalPath && task.is_critical}
                         hasChildren={childrenSet.has(task.task_uid)}
@@ -909,6 +938,7 @@ export function ScheduleReportView({
                       />
                     </div>
                   ))}
+                </div>
                 </div>
               </div>
             </div>
@@ -971,8 +1001,8 @@ export function ScheduleReportView({
             } !important;
             break-before: page;
             page-break-before: always;
-            break-inside: avoid;
-            page-break-inside: avoid;
+            break-inside: auto;
+            page-break-inside: auto;
             overflow: visible !important;
           }
 
@@ -1001,20 +1031,19 @@ export function ScheduleReportView({
             } !important;
             border-radius: 0 !important;
             min-height: 0 !important;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
+            break-inside: auto !important;
+            page-break-inside: auto !important;
           }
 
           /* ── Gantt header/body stretch to fill available width ── */
           .scheduler-gantt-header,
           .scheduler-gantt-body {
-            width: 100% !important;
             overflow: visible !important;
           }
 
           .schedule-report-table-side,
           .schedule-report-gantt-side {
-            overflow: visible !important;
+            overflow: hidden !important;
           }
         }
       `}</style>

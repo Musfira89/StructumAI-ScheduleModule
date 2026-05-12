@@ -101,8 +101,11 @@ const LIGHT_COLOR = {
   summary:     "#1A8A85",
   critical:    "#DC2626",
   milestone:   "#D97706",
-  weekend:     "#F0F2F5",
-  holiday:     "#FEE2E2",
+  // Darker grey for non-working columns so they survive the 18%
+  // alt-row overlay in the Gantt area and read as a clear vertical
+  // stripe behind the bars, exactly like the on-screen Gantt.
+  weekend:     "#D1D5DB",
+  holiday:     "#FECACA",
   today:       "#D97706",
   headerBg:    "#EDF2F7",
   headerText:  "#000000",
@@ -960,7 +963,9 @@ function drawTimescaleAndShading(
       if (isOff) {
         // Shade the minor timescale row
         doc.rect(dx, minorTop, cellW, TIMESCALE_MINOR_HEIGHT).fill(shade);
-        // Shade the full gantt body column
+        // Shade the full gantt body column. The shading is the only visual
+        // marker — bars draw on top as solid rectangles, so the column reads
+        // as a vertical grey stripe behind the bar exactly like the web.
         doc.rect(dx, timescaleBottom, cellW, bodyBottom - timescaleBottom).fill(shade);
       }
 
@@ -1187,15 +1192,10 @@ function drawRows(
 
     // Table column: solid row stripe so the text pane has a clean background.
     // Gantt area is intentionally left transparent so the weekend/holiday
-    // shading drawn by drawTimescaleAndShading shows through cleanly.
+    // column shading drawn by drawTimescaleAndShading shows through
+    // unmuted — matching the web Gantt where non-working stripes are a
+    // clear vertical band behind the bars.
     doc.rect(tableLeft, rowTop, TABLE_WIDTH, rowH).fill(isAlt ? COLOR.rowAlt : COLOR.rowBg);
-    // Subtle alternating tint in Gantt area — does NOT cover shading,
-    // just blends a very faint layer for readability on non-weekend rows.
-    if (isAlt) {
-      doc.save();
-      doc.opacity(0.18).rect(ganttLeft, rowTop, ganttRight - ganttLeft, rowH).fill(COLOR.rowAlt);
-      doc.restore();
-    }
     // Bottom border across the full row width (thin separator between rows).
     doc.strokeColor(COLOR.border).lineWidth(0.2)
       .moveTo(tableLeft, rowTop + rowH).lineTo(ganttRight, rowTop + rowH).stroke();
@@ -1317,6 +1317,8 @@ function drawRows(
     } else if (isSummary) {
       // Thin summary line (3px) with bracket ticks — matches the web Gantt's
       // thin summary bar style so container tasks read as structure, not bars.
+      // The bar is SOLID across weekends — the grey non-working columns sit
+      // behind the bar, exactly like the on-screen Gantt.
       const sumColor = isCritical ? COLOR.critical : COLOR.summary;
       const summaryHeight = 3;
       const summaryY = by + (BAR_HEIGHT - summaryHeight) / 2;
@@ -1324,7 +1326,7 @@ function drawRows(
         .roundedRect(cx0, summaryY, cw, summaryHeight, 1)
         .fillColor(sumColor)
         .fill();
-      // Down-tick brackets at each end
+      // Down-tick brackets at each end.
       doc.fillColor(sumColor);
       doc
         .moveTo(cx0, summaryY)
@@ -1368,6 +1370,9 @@ function drawRows(
         : COLOR.bar;
 
       const fillPct = Math.max(0, Math.min(100, Number(task.percent_complete) || 0));
+      // Solid bar across the whole task range — the grey non-working
+      // columns sit BEHIND the bar (drawn earlier in
+      // drawTimescaleAndShading), matching the on-screen Gantt style.
       doc
         .roundedRect(cx0, by, cw, BAR_HEIGHT, 2)
         .fillColor(barColor)

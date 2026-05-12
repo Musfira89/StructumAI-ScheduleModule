@@ -192,6 +192,33 @@ export const tasksRepository = {
     return rows[0] ? mapTask(rows[0]) : null;
   },
 
+  async bulkMoveStartDates(
+    scheduleId: string,
+    moves: { task_uid: string; start_at: string }[]
+  ): Promise<Task[]> {
+    if (moves.length === 0) return [];
+    const { rows } = await queryDb(
+      `
+        UPDATE tasks AS t
+        SET
+          start_at = p.start_at::timestamptz,
+          constraint_type = 'SNET',
+          constraint_date = p.start_at::timestamptz,
+          updated_at = CURRENT_TIMESTAMP
+        FROM jsonb_to_recordset($1::jsonb) AS p(
+          task_uid uuid,
+          start_at text
+        )
+        WHERE t.task_uid = p.task_uid
+          AND t.schedule_id = $2
+          AND t.archived_at IS NULL
+        RETURNING t.*
+      `,
+      [JSON.stringify(moves), scheduleId]
+    );
+    return rows.map(mapTask);
+  },
+
   async bulkUpdateEngineFields(
     patches: {
       task_uid: string;
