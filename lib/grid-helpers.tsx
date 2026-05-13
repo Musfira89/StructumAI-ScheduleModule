@@ -23,6 +23,27 @@ export function parseDuration(value: string, hoursPerDay = 8) {
 export function parseGridDate(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return { date: null as Date | null, error: null as string | null };
+  const slashDate = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
+  const slashMatch = trimmed.match(slashDate);
+  if (slashMatch) {
+    const month = Number(slashMatch[1]);
+    const day = Number(slashMatch[2]);
+    const yearRaw = Number(slashMatch[3]);
+    const year = slashMatch[3].length === 2 ? 2000 + yearRaw : yearRaw;
+    if (month < 1 || month > 12 || day < 1 || day > 31) {
+      return { date: null, error: "Invalid date" };
+    }
+    const parsed = new Date(Date.UTC(year, month - 1, day, 8, 0, 0));
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() !== month - 1 ||
+      parsed.getUTCDate() !== day
+    ) {
+      return { date: null, error: "Invalid date" };
+    }
+    return { date: parsed, error: null as string | null };
+  }
+
   const parsed = new Date(trimmed.includes("T") ? trimmed : `${trimmed}T08:00:00Z`);
   if (Number.isNaN(parsed.getTime())) {
     return { date: null, error: "Invalid date" };

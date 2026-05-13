@@ -129,8 +129,18 @@ export function useApplyTemplate(projectId: string) {
     },
     onSuccess: (data) => {
       toast.dismiss("template-apply");
-      // Invalidate schedules list so the new schedule appears
-      queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+      // Ensure list updates immediately even if the schedules query is inactive.
+      queryClient.setQueryData<Schedule[]>(
+        ["schedules", projectId],
+        (current = []) => {
+          const exists = current.some((s) => s.id === data.schedule.id);
+          return exists ? current : [data.schedule, ...current];
+        }
+      );
+      queryClient.invalidateQueries({
+        queryKey: ["schedules", projectId],
+        refetchType: "all",
+      });
       toast.success(
         `Created "${data.schedule.name}" with ${data.task_count} tasks`
       );

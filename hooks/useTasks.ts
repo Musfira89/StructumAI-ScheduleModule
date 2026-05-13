@@ -66,6 +66,22 @@ function setDependenciesCache(
   queryClient.setQueryData(["dependencies", projectId, scheduleId], dependencies);
 }
 
+function setBootstrapTasksCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  projectId: string,
+  scheduleId: string,
+  tasks?: Task[]
+) {
+  if (!tasks) return;
+  queryClient.setQueriesData(
+    { queryKey: ["schedule-bootstrap", projectId, scheduleId] },
+    (current: unknown) => {
+      if (!current || typeof current !== "object") return current;
+      return { ...(current as Record<string, unknown>), tasks };
+    }
+  );
+}
+
 export function useTasks(projectId: string, scheduleId: string) {
   const setTasks = useTaskStore((state) => state.setTasks);
   const query = useQuery({
@@ -121,6 +137,7 @@ export function useCreateTask(projectId: string, scheduleId: string) {
       if (data.tasks?.length) {
         useTaskStore.getState().setTasks(data.tasks);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+        setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       } else {
         useTaskStore.getState().upsertTask(data.task);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
@@ -194,6 +211,7 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
       if (data.tasks?.length) {
         useTaskStore.getState().setTasks(data.tasks);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+        setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       } else {
         useTaskStore.getState().upsertTask(data.task);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
@@ -299,6 +317,7 @@ export function useBulkMoveTasks(projectId: string, scheduleId: string) {
       toast.dismiss("bulk-task-move");
       useTaskStore.getState().setTasks(data.tasks);
       queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+      setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
       setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
       toast.success(`Moved ${data.moved_task_uids.length} task${data.moved_task_uids.length === 1 ? "" : "s"}`);
@@ -338,6 +357,7 @@ export function useDeleteTask(projectId: string, scheduleId: string) {
       if (data.tasks) {
         useTaskStore.getState().setTasks(data.tasks);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+        setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       } else {
         useTaskStore.getState().removeTasks(data.deleted_task_uids);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
@@ -374,6 +394,7 @@ export function useDeleteTasks(projectId: string, scheduleId: string) {
       if (data.tasks) {
         useTaskStore.getState().setTasks(data.tasks);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+        setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       } else {
         useTaskStore.getState().removeTasks(data.deleted_task_uids);
         queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], (current = []) =>
@@ -480,6 +501,7 @@ export function useReorderTasksByDate(projectId: string, scheduleId: string) {
       toast.dismiss("reorder-by-date");
       useTaskStore.getState().setTasks(data.tasks);
       queryClient.setQueryData<Task[]>(["tasks", projectId, scheduleId], data.tasks);
+      setBootstrapTasksCache(queryClient, projectId, scheduleId, data.tasks);
       toast.success("Tasks sorted by start date");
     },
     onError: (error: any) => {
