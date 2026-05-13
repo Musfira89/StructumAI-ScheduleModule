@@ -3,12 +3,23 @@ import jwt from "jsonwebtoken";
 import { ZodError } from "zod";
 import type { ApiResponse } from "@/types";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+  Pragma: "no-cache",
+  Expires: "0",
+  "Surrogate-Control": "no-store",
+};
+
 // ── Core helpers ──────────────────────────────────────────────
 
 export function ok<T>(data: T, message = "OK", init?: ResponseInit) {
+  const headers = new Headers(init?.headers);
+  for (const [key, value] of Object.entries(NO_STORE_HEADERS)) {
+    headers.set(key, value);
+  }
   return NextResponse.json<ApiResponse<T>>(
     { data, error: null, message },
-    init
+    { ...init, headers }
   );
 }
 
@@ -18,6 +29,10 @@ export function fail(
   code?: string,
   details?: unknown
 ) {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(NO_STORE_HEADERS)) {
+    headers.set(key, value);
+  }
   return NextResponse.json<ApiResponse<unknown> & { details?: unknown }>(
     {
       data: null,
@@ -25,7 +40,7 @@ export function fail(
       message,
       ...(details !== undefined ? { details } : {}),
     },
-    { status }
+    { status, headers }
   );
 }
 

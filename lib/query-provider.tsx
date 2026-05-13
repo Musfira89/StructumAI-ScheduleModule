@@ -65,7 +65,9 @@ function createClient() {
         gcTime: TTL_MS,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
-        refetchOnMount: false,
+        // Always revalidate on mount so a same-tab refresh cannot get
+        // stuck on hydrated sessionStorage cache.
+        refetchOnMount: "always",
         // 4xx errors are intentional — the resource isn't there. Retrying
         // just amplifies the failure and floods the console. Only retry
         // network/5xx errors, and only once.
