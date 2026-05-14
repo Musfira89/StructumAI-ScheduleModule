@@ -1205,7 +1205,9 @@ export function SchedulingWorkspace({
     pointerId: number;
     button: number;
     startX: number;
+    startY: number;
     startScrollLeft: number;
+    startScrollTop: number;
     dragged: boolean;
   } | null>(null);
   const ganttSuppressContextMenuRef = useRef(false);
@@ -1216,7 +1218,9 @@ export function SchedulingWorkspace({
     const isFormControl = Boolean(
       target.closest("button,input,select,textarea,[contenteditable='true']")
     );
-    const wantsMarquee = (e.ctrlKey || e.metaKey) && (e.button === 0 || e.button === 2);
+    const wantsMarquee =
+      (e.ctrlKey || e.metaKey) &&
+      ((e.button === 0 && !isTaskBar) || e.button === 2);
     const gantt = ganttBodyRef.current;
     if (!gantt) return;
 
@@ -1251,7 +1255,9 @@ export function SchedulingWorkspace({
       pointerId: e.pointerId,
       button: e.button,
       startX: e.clientX,
+      startY: e.clientY,
       startScrollLeft: gantt.scrollLeft,
+      startScrollTop: gantt.scrollTop,
       dragged: false,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
@@ -1279,9 +1285,13 @@ export function SchedulingWorkspace({
     if (!pan || pan.pointerId !== e.pointerId) return;
     e.preventDefault();
     const dx = e.clientX - pan.startX;
-    if (Math.abs(dx) > 4) pan.dragged = true;
+    const dy = e.clientY - pan.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) pan.dragged = true;
     const gantt = ganttBodyRef.current;
-    if (gantt) gantt.scrollLeft = pan.startScrollLeft - dx;
+    if (gantt) {
+      gantt.scrollLeft = pan.startScrollLeft - dx;
+      gantt.scrollTop = pan.startScrollTop - dy;
+    }
   }, []);
 
   const handleGanttPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
