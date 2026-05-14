@@ -285,13 +285,6 @@ function InteractiveGanttRowInner({
     e.stopPropagation();
     e.preventDefault();
 
-    if (e.ctrlKey || e.metaKey) {
-      onSelect(e);
-      return;
-    }
-
-    onSelect(e);
-
     const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
     const relX = e.clientX - rect.left;
 
@@ -299,8 +292,22 @@ function InteractiveGanttRowInner({
     if (relX <= EDGE_HIT_ZONE) mode = "resize-left";
     else if (relX >= rect.width - EDGE_HIT_ZONE) mode = "resize-right";
 
-    onDragStart(task.task_uid, mode, e.clientX, e.ctrlKey || e.metaKey);
-  }, [task.task_uid, isSummary, isMilestone, onSelect, onDragStart]);
+    if ((e.ctrlKey || e.metaKey) && !isSelected) {
+      onSelect(e);
+      return;
+    }
+
+    if (!isSelected) {
+      onSelect(e);
+    }
+
+    onDragStart(
+      task.task_uid,
+      e.ctrlKey || e.metaKey ? "move" : mode,
+      e.clientX,
+      e.ctrlKey || e.metaKey
+    );
+  }, [task.task_uid, isSummary, isMilestone, isSelected, onSelect, onDragStart]);
 
   const handleConnectorMouseDown = useCallback((edge: "start" | "finish", e: React.MouseEvent) => {
     e.stopPropagation();

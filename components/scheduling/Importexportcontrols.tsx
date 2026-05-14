@@ -173,7 +173,6 @@ export function ImportExportControls({
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
   const [printingPreview, setPrintingPreview] = useState(false);
   const [pdfThemeMode, setPdfThemeMode] = useState<"light" | "dark">("dark");
-  const [pdfIncludeDetailPages, setPdfIncludeDetailPages] = useState(false);
   const pdfPreviewUrlRef = useRef<string | null>(null);
   const pdfPreviewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [pdfPreviewReady, setPdfPreviewReady] = useState(false);
@@ -263,11 +262,7 @@ export function ImportExportControls({
     scope: "visible" | "selected" | "checked",
     taskCount: number
   ) {
-    const detailPages =
-      exportFormat === "pdf" &&
-      scope === "visible" &&
-      taskCount >= 20 &&
-      pdfIncludeDetailPages;
+    const detailPages = false;
     return {
       detailPages,
       modeLabel: detailPages ? "Overview + daily pages" : "Overview only",
@@ -962,57 +957,6 @@ export function ImportExportControls({
                       </div>
                     </div>
 
-                    <div>
-                      <div
-                        className="text-[11px] font-semibold uppercase tracking-wider"
-                        style={{ color: "var(--text-tertiary)" }}
-                      >
-                        Layout
-                      </div>
-                      <label
-                        className="mt-3 flex items-start gap-3 rounded-xl px-4 py-3"
-                        style={{
-                          background: "var(--bg-panel)",
-                          border: "1px solid var(--border-default)",
-                          opacity:
-                            exportScope === "visible" && visibleTaskUids.length >= 20
-                              ? 1
-                              : 0.55,
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={
-                            exportScope === "visible" &&
-                            visibleTaskUids.length >= 20 &&
-                            pdfIncludeDetailPages
-                          }
-                          disabled={
-                            exportScope !== "visible" || visibleTaskUids.length < 20
-                          }
-                          onChange={(e) =>
-                            setPdfIncludeDetailPages(e.target.checked)
-                          }
-                          className="mt-0.5"
-                        />
-                        <span className="min-w-0">
-                          <span
-                            className="block text-sm font-semibold"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            Add daily continuation pages
-                          </span>
-                          <span
-                            className="mt-1 block text-xs leading-5"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {exportScope === "visible" && visibleTaskUids.length >= 20
-                              ? "Keeps the overview first, then adds zoomed day-by-day project sheets."
-                              : "Available for larger current-view exports only. Selected and checked task reports stay compact."}
-                          </span>
-                        </span>
-                      </label>
-                    </div>
                   </div>
                 )}
 

@@ -35,6 +35,7 @@ import {
   Filter,
   IndentDecrease,
   IndentIncrease,
+  Keyboard,
   Link2,
   MoreHorizontal,
   Plus,
@@ -42,6 +43,7 @@ import {
   Search,
   Trash2,
   Undo2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -152,6 +154,7 @@ type SidePanelTab = "details" | "progress" | "calendars" | "links" | null;
 
 type GanttMarquee = {
   pointerId: number;
+  button: number;
   startX: number;
   startY: number;
   currentX: number;
@@ -590,6 +593,7 @@ export function SchedulingWorkspace({
     allSelected: string[];
     onResult: (uids: string[]) => void;
   } | null>(null);
+  const [shortcutPanelOpen, setShortcutPanelOpen] = useState(false);
   const [showBaseline, setShowBaseline] = useState(false);
   const [activeSidePanel, setActiveSidePanel] = useState<SidePanelTab>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -714,10 +718,19 @@ export function SchedulingWorkspace({
   useEffect(() => {
     toast.info("Scheduling navigation tip", {
       description:
-        "Use arrow keys to move cells. Use Ctrl/Alt + mouse wheel over the Gantt to zoom.",
+        "Use arrow keys to move cells. Drag empty Gantt space to pan. Ctrl/Alt + mouse wheel zooms.",
       duration: 5000,
     });
   }, [scheduleId]);
+
+  useEffect(() => {
+    if (!shortcutPanelOpen) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShortcutPanelOpen(false);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [shortcutPanelOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -1191,58 +1204,60 @@ export function SchedulingWorkspace({
   // menu on bars still works normally when the user just clicks.
   const ganttPanRef = useRef<{
     pointerId: number;
+    button: number;
     startX: number;
     startScrollLeft: number;
     dragged: boolean;
   } | null>(null);
+  const ganttSuppressContextMenuRef = useRef(false);
 
   const handleGanttPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button === 0) {
-      const target = e.target as HTMLElement;
-      const isTaskBar = Boolean(target.closest("[data-gantt-bar='true']"));
-      const wantsMarquee = (e.ctrlKey || e.metaKey) && !isTaskBar;
-      if (wantsMarquee) {
-        const gantt = ganttBodyRef.current;
-        if (!gantt) return;
-        const rect = gantt.getBoundingClientRect();
-        const nextMarquee: GanttMarquee = {
-          pointerId: e.pointerId,
-          startX: e.clientX - rect.left + gantt.scrollLeft,
-          startY: e.clientY - rect.top + gantt.scrollTop,
-          currentX: e.clientX - rect.left + gantt.scrollLeft,
-          currentY: e.clientY - rect.top + gantt.scrollTop,
-        };
-        e.preventDefault();
-        ganttMarqueeRef.current = nextMarquee;
-        setGanttMarquee(nextMarquee);
-        clearSelectedTasks();
-        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-        (e.currentTarget as HTMLDivElement).style.cursor = "crosshair";
-        return;
-      }
+    const target = e.target as HTMLElement;
+    const isTaskBar = Boolean(target.closest("[data-gantt-bar='true']"));
+    const isFormControl = Boolean(
+      target.closest("button,input,select,textarea,[contenteditable='true']")
+    );
+    const wantsMarquee = (e.ctrlKey || e.metaKey) && (e.button === 0 || e.button === 2);
+    const gantt = ganttBodyRef.current;
+    if (!gantt) return;
 
-      if (
-        selectedTaskUids.length > 0 &&
-        !isTaskBar
-      ) {
-        clearSelectedTasks();
-      }
+    if (wantsMarquee) {
+      const rect = gantt.getBoundingClientRect();
+      const nextMarquee: GanttMarquee = {
+        pointerId: e.pointerId,
+        button: e.button,
+        startX: e.clientX - rect.left + gantt.scrollLeft,
+        startY: e.clientY - rect.top + gantt.scrollTop,
+        currentX: e.clientX - rect.left + gantt.scrollLeft,
+        currentY: e.clientY - rect.top + gantt.scrollTop,
+      };
+      e.preventDefault();
+      ganttMarqueeRef.current = nextMarquee;
+      setGanttMarquee(nextMarquee);
+      (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+      (e.currentTarget as HTMLDivElement).style.cursor = "crosshair";
       return;
     }
 
-    // button 1 = middle-click, button 2 = right-click
-    if (e.button !== 1 && e.button !== 2) return;
-    const gantt = ganttBodyRef.current;
-    if (!gantt) return;
+    const canPanWithLeft = e.button === 0 && !isTaskBar && !isFormControl;
+    const canPanWithMiddleOrRight = e.button === 1 || e.button === 2;
+    if (!canPanWithLeft && !canPanWithMiddleOrRight) return;
+
+    if (selectedTaskUids.length > 0 && !isTaskBar) {
+      clearSelectedTasks();
+    }
+
     e.preventDefault();
     ganttPanRef.current = {
       pointerId: e.pointerId,
+      button: e.button,
       startX: e.clientX,
       startScrollLeft: gantt.scrollLeft,
       dragged: false,
     };
     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "grabbing";
+    (e.currentTarget as HTMLDivElement).classList.add("is-panning");
   }, [clearSelectedTasks, selectedTaskUids.length]);
 
   const handleGanttPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -1263,6 +1278,7 @@ export function SchedulingWorkspace({
 
     const pan = ganttPanRef.current;
     if (!pan || pan.pointerId !== e.pointerId) return;
+    e.preventDefault();
     const dx = e.clientX - pan.startX;
     if (Math.abs(dx) > 4) pan.dragged = true;
     const gantt = ganttBodyRef.current;
@@ -1276,6 +1292,19 @@ export function SchedulingWorkspace({
       const right = Math.max(marquee.startX, marquee.currentX);
       const top = Math.min(marquee.startY, marquee.currentY);
       const bottom = Math.max(marquee.startY, marquee.currentY);
+      const isRealMarquee =
+        Math.abs(marquee.currentX - marquee.startX) > 4 ||
+        Math.abs(marquee.currentY - marquee.startY) > 4;
+      if (!isRealMarquee) {
+        ganttMarqueeRef.current = null;
+        setGanttMarquee(null);
+        (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+        (e.currentTarget as HTMLDivElement).style.cursor = "";
+        if (marquee.button === 2) {
+          ganttSuppressContextMenuRef.current = true;
+        }
+        return;
+      }
       const marqueePxPerDay = ZOOM_CONFIGS[timescale].pxPerDay;
       const marqueeDateRangeTasks = [
         ...flatRows.map((row) => ({
@@ -1339,6 +1368,9 @@ export function SchedulingWorkspace({
       setGanttMarquee(null);
       (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
       (e.currentTarget as HTMLDivElement).style.cursor = "";
+      if (marquee.button === 2) {
+        ganttSuppressContextMenuRef.current = true;
+      }
       return;
     }
 
@@ -1346,6 +1378,10 @@ export function SchedulingWorkspace({
     if (!pan || pan.pointerId !== e.pointerId) return;
     (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
     (e.currentTarget as HTMLDivElement).style.cursor = "";
+    (e.currentTarget as HTMLDivElement).classList.remove("is-panning");
+    if (pan.dragged && pan.button === 2) {
+      ganttSuppressContextMenuRef.current = true;
+    }
     ganttPanRef.current = null;
   }, [
     checkTasks,
@@ -1358,11 +1394,28 @@ export function SchedulingWorkspace({
     timescale,
   ]);
 
+  const handleGanttPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const currentTarget = e.currentTarget as HTMLDivElement;
+      if (ganttMarqueeRef.current?.pointerId === e.pointerId) {
+        ganttMarqueeRef.current = null;
+        setGanttMarquee(null);
+      }
+      if (ganttPanRef.current?.pointerId === e.pointerId) {
+        ganttPanRef.current = null;
+      }
+      currentTarget.classList.remove("is-panning");
+      currentTarget.style.cursor = "";
+    },
+    []
+  );
+
   const handleGanttContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     // Only suppress browser context menu when a real drag occurred —
     // a plain right-click (no drag) still shows the native menu.
-    if (ganttPanRef.current?.dragged) {
+    if (ganttSuppressContextMenuRef.current) {
       e.preventDefault();
+      ganttSuppressContextMenuRef.current = false;
     }
   }, []);
 
@@ -1445,6 +1498,51 @@ export function SchedulingWorkspace({
   // `GridRow`'s `focusedField` prop) so the user can see exactly which
   // cell they're about to edit, just like a spreadsheet.
   const [focusedField, setFocusedField] = useState<ColumnField>("name");
+
+  const revealGridField = useCallback(
+    (field: ColumnField) => {
+      const grid = gridBodyRef.current;
+      if (!grid) return;
+      let left = 32; // checkbox column
+      for (const col of visibleColumns) {
+        const width = columnWidths[col.field] ?? col.width;
+        if (col.field === field) {
+          const right = left + width;
+          const padding = 16;
+          if (left < grid.scrollLeft + padding) {
+            grid.scrollTo({ left: Math.max(0, left - padding), behavior: "smooth" });
+          } else if (right > grid.scrollLeft + grid.clientWidth - padding) {
+            grid.scrollTo({
+              left: right - grid.clientWidth + padding,
+              behavior: "smooth",
+            });
+          }
+          return;
+        }
+        left += width;
+      }
+    },
+    [columnWidths, visibleColumns]
+  );
+
+  const moveFocusedField = useCallback(
+    (delta: number) => {
+      if (!selectedTaskUid || visibleColumns.length === 0) return;
+      const currentIndex = Math.max(
+        0,
+        visibleColumns.findIndex((c) => c.field === focusedField)
+      );
+      const nextIndex = Math.max(
+        0,
+        Math.min(visibleColumns.length - 1, currentIndex + delta)
+      );
+      const nextField = visibleColumns[nextIndex]?.field;
+      if (!nextField) return;
+      setFocusedField(nextField);
+      requestAnimationFrame(() => revealGridField(nextField));
+    },
+    [focusedField, revealGridField, selectedTaskUid, visibleColumns]
+  );
 
   const commitEdit = useCallback(
     (taskUid: string, field: ColumnField, rawValue: string) => {
@@ -1769,6 +1867,7 @@ export function SchedulingWorkspace({
       if (validMoves.length === 0) return;
       if (validMoves.length === 1) {
         handleCommitMove(validMoves[0].taskUid, validMoves[0].newStartIso);
+        clearSelectedTasks();
         return;
       }
 
@@ -2213,7 +2312,13 @@ export function SchedulingWorkspace({
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (editing) return;
-      if ((e.target as HTMLElement)?.dataset?.editing === "true") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.dataset?.editing === "true") return;
+      if (
+        target?.closest("input, textarea, select, button, [contenteditable='true']")
+      ) {
+        return;
+      }
 
       const selectedIdx = selectedTaskUid
         ? flatRows.findIndex((r) => r.task.task_uid === selectedTaskUid)
@@ -2232,12 +2337,7 @@ export function SchedulingWorkspace({
           handleIndentOutdent(selectedTaskUid, !e.shiftKey);
           return;
         }
-        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
-        const nextIdx = e.shiftKey
-          ? Math.max(0, idx - 1)
-          : Math.min(visibleColumns.length - 1, idx + 1);
-        const nextField = visibleColumns[nextIdx]?.field;
-        if (nextField) setFocusedField(nextField);
+        moveFocusedField(e.shiftKey ? -1 : 1);
         return;
       }
       if (e.key === "F2" && selectedTaskUid) {
@@ -2267,6 +2367,7 @@ export function SchedulingWorkspace({
         const target = flatRows[clamped];
         if (!target) return;
         selectTask(target.task.task_uid);
+        requestAnimationFrame(() => revealGridField(focusedField));
         virtualizer.scrollToIndex(clamped, { align: "auto" });
       };
 
@@ -2288,55 +2389,20 @@ export function SchedulingWorkspace({
       } else if (e.key === "PageUp" && flatRows.length > 0) {
         e.preventDefault();
         moveTo((selectedIdx < 0 ? 0 : selectedIdx) - 10);
-      } else if (e.key === "ArrowRight" && selectedTaskUid && e.altKey) {
+      } else if (e.key === "ArrowRight" && selectedTaskUid && e.altKey && e.shiftKey) {
         // Alt+Right → next column (Excel-style alternate to Tab).
         e.preventDefault();
-        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
-        const nextField = visibleColumns[Math.min(visibleColumns.length - 1, idx + 1)]?.field;
-        if (nextField) setFocusedField(nextField);
-      } else if (e.key === "ArrowLeft" && selectedTaskUid && e.altKey) {
+        handleIndentOutdent(selectedTaskUid, true);
+      } else if (e.key === "ArrowLeft" && selectedTaskUid && e.altKey && e.shiftKey) {
         // Alt+Left → previous column (Excel-style alternate to Shift+Tab).
         e.preventDefault();
-        const idx = visibleColumns.findIndex((c) => c.field === focusedField);
-        const prevField = visibleColumns[Math.max(0, idx - 1)]?.field;
-        if (prevField) setFocusedField(prevField);
+        handleIndentOutdent(selectedTaskUid, false);
       } else if (e.key === "ArrowRight" && selectedTaskUid) {
-        // On a summary: expand if collapsed, else move to first child.
-        // On a leaf: ignore.
-        const row = flatRows[selectedIdx];
-        if (row?.hasChildren) {
-          e.preventDefault();
-          if (collapsedTasks.has(selectedTaskUid)) {
-            toggleExpand(selectedTaskUid);
-          } else {
-            // Find the first child (next row whose parent is this task).
-            const first = tasks
-              .filter(
-                (t) => t.parent_id === selectedTaskUid && !t.archived_at
-              )
-              .sort((a, b) => a.sort_order - b.sort_order)[0];
-            if (first) {
-              const childIdx = flatRows.findIndex(
-                (r) => r.task.task_uid === first.task_uid
-              );
-              if (childIdx >= 0) moveTo(childIdx);
-            }
-          }
-        }
+        e.preventDefault();
+        moveFocusedField(1);
       } else if (e.key === "ArrowLeft" && selectedTaskUid) {
-        // On an expanded summary: collapse it.
-        // Otherwise: move selection up to the parent row.
-        const row = flatRows[selectedIdx];
-        if (row?.hasChildren && !collapsedTasks.has(selectedTaskUid)) {
-          e.preventDefault();
-          toggleExpand(selectedTaskUid);
-        } else if (row?.task.parent_id) {
-          e.preventDefault();
-          const parentIdx = flatRows.findIndex(
-            (r) => r.task.task_uid === row.task.parent_id
-          );
-          if (parentIdx >= 0) moveTo(parentIdx);
-        }
+        e.preventDefault();
+        moveFocusedField(-1);
       } else if (
         e.key === " " &&
         selectedTaskUid &&
@@ -2375,6 +2441,8 @@ export function SchedulingWorkspace({
     toggleExpand,
     tasks,
     focusedField,
+    moveFocusedField,
+    revealGridField,
     visibleColumns,
   ]);
 
@@ -3018,6 +3086,16 @@ export function SchedulingWorkspace({
               Today
             </button>
 
+            <button
+              type="button"
+              onClick={() => setShortcutPanelOpen(true)}
+              className="scheduler-toolbar-btn"
+              title="Keyboard commands and Gantt navigation"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              <span>Shortcuts</span>
+            </button>
+
             <div ref={moreMenuRef} className="relative">
               <button
                 type="button"
@@ -3658,12 +3736,13 @@ export function SchedulingWorkspace({
           <div
             ref={ganttBodyRef}
             className="scheduler-gantt-body flex-1 overflow-auto"
-            title="Gantt navigation: Ctrl-click bars to multi-select, or Ctrl-drag empty chart space to box-select many bars. Drag a selected bar to move the group; it deselects after save. Ctrl/Alt + wheel zooms."
-            aria-label="Gantt chart. Control-click task bars to multi-select, or Control-drag empty chart space to box-select many task bars. Drag a selected bar to move the group; it deselects after save. Control or Alt plus wheel zooms."
+            title="Gantt navigation: drag empty space to pan. Ctrl-drag, or Ctrl-right-drag over bars, box-selects many task bars. Drag a selected bar to move the group; it deselects after save. Ctrl/Alt + wheel zooms."
+            aria-label="Gantt chart. Drag empty space to pan. Control-drag, or Control-right-drag over bars, box-selects many task bars. Drag a selected bar to move the group; it deselects after save. Control or Alt plus wheel zooms."
             onScroll={handleGanttScrollAll}
             onPointerDown={handleGanttPointerDown}
             onPointerMove={handleGanttPointerMove}
             onPointerUp={handleGanttPointerUp}
+            onPointerCancel={handleGanttPointerCancel}
             onContextMenu={handleGanttContextMenu}
             onWheel={handleGanttWheel}
           >
@@ -4092,6 +4171,9 @@ export function SchedulingWorkspace({
           />
         );
       })()}
+      {shortcutPanelOpen && (
+        <KeyboardCommandsPanel onClose={() => setShortcutPanelOpen(false)} />
+      )}
       {confirmDialog && (
         <ConfirmDialog
           title={confirmDialog.title}
@@ -4324,6 +4406,98 @@ export function SchedulingWorkspace({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function KeyboardCommandsPanel({ onClose }: { onClose: () => void }) {
+  const commandGroups = [
+    {
+      title: "Spreadsheet grid",
+      items: [
+        { keys: ["Arrow keys"], label: "Move the active cell across rows and columns" },
+        { keys: ["Enter", "F2"], label: "Edit the focused cell" },
+        { keys: ["Tab", "Shift", "Tab"], label: "Move to the next or previous field" },
+        { keys: ["Alt", "Shift", "Right"], label: "Indent selected task" },
+        { keys: ["Alt", "Shift", "Left"], label: "Outdent selected task" },
+        { keys: ["Space"], label: "Expand or collapse a summary task" },
+      ],
+    },
+    {
+      title: "Gantt chart",
+      items: [
+        { keys: ["Left-drag empty space"], label: "Pan the timeline left or right" },
+        { keys: ["Ctrl", "Click"], label: "Add or remove one task bar from the selection" },
+        { keys: ["Ctrl", "Drag"], label: "Box-select multiple task bars" },
+        { keys: ["Ctrl", "Right-drag"], label: "Box-select over task bars without moving them" },
+        { keys: ["Drag selected bar"], label: "Relocate the whole selected group" },
+        { keys: ["Ctrl/Alt", "Mouse wheel"], label: "Zoom the timeline in or out" },
+      ],
+    },
+    {
+      title: "Workspace",
+      items: [
+        { keys: ["Ctrl", "Z"], label: "Undo" },
+        { keys: ["Ctrl", "Y"], label: "Redo" },
+        { keys: ["Ctrl", "Delete"], label: "Delete selected task or group" },
+        { keys: ["Esc"], label: "Clear selection and close panels" },
+        { keys: ["Double-click splitter"], label: "Reset grid and Gantt split" },
+      ],
+    },
+  ];
+
+  return (
+    <div
+      className="scheduler-shortcuts-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard commands"
+      onMouseDown={onClose}
+    >
+      <section
+        className="scheduler-shortcuts-panel"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="scheduler-shortcuts-header">
+          <div className="scheduler-shortcuts-icon">
+            <Keyboard className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <h2>Keyboard Commands</h2>
+            <p>Fast spreadsheet editing and Gantt navigation.</p>
+          </div>
+          <button
+            type="button"
+            className="scheduler-shortcuts-close"
+            onClick={onClose}
+            aria-label="Close keyboard commands"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="scheduler-shortcuts-grid">
+          {commandGroups.map((group) => (
+            <div key={group.title} className="scheduler-shortcuts-group">
+              <h3>{group.title}</h3>
+              <div className="scheduler-shortcuts-list">
+                {group.items.map((item) => (
+                  <div key={`${group.title}-${item.label}`} className="scheduler-shortcut-row">
+                    <div className="scheduler-shortcut-keys">
+                      {item.keys.map((key, index) => (
+                        <span key={`${item.label}-${key}-${index}`} className="scheduler-shortcut-key">
+                          {key}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="scheduler-shortcut-label">{item.label}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
