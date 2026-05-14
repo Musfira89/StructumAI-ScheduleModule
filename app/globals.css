@@ -760,6 +760,169 @@
      .scheduler-menu-action:disabled { opacity: 0.4; cursor: not-allowed; }
      .scheduler-menu-action { border-top: 1px solid var(--border-default); }
      .scheduler-menu-link { border-top: 1px solid var(--border-default); color: var(--brand-teal); }
+
+     /* Keyboard commands overlay */
+     .scheduler-shortcuts-backdrop {
+       position: fixed;
+       inset: 0;
+       z-index: 10000;
+       display: flex;
+       align-items: flex-start;
+       justify-content: flex-end;
+       padding: 72px 24px 24px;
+       background: rgba(0, 0, 0, 0.34);
+       backdrop-filter: blur(4px);
+     }
+
+     .scheduler-shortcuts-panel {
+       width: min(820px, calc(100vw - 32px));
+       max-height: calc(100vh - 96px);
+       overflow: auto;
+       border: 1px solid var(--border-strong);
+       border-radius: 14px;
+       background:
+         linear-gradient(180deg, rgba(45, 189, 182, 0.08), transparent 32%),
+         var(--bg-panel);
+       color: var(--text-primary);
+       box-shadow: var(--sched-shadow);
+     }
+
+     .scheduler-shortcuts-header {
+       display: grid;
+       grid-template-columns: 36px 1fr 32px;
+       gap: 0.75rem;
+       align-items: center;
+       padding: 1rem;
+       border-bottom: 1px solid var(--border-default);
+     }
+
+     .scheduler-shortcuts-icon {
+       display: flex;
+       width: 36px;
+       height: 36px;
+       align-items: center;
+       justify-content: center;
+       border: 1px solid rgba(45, 189, 182, 0.28);
+       border-radius: 10px;
+       background: rgba(45, 189, 182, 0.12);
+       color: var(--brand-teal);
+     }
+
+     .scheduler-shortcuts-header h2 {
+       margin: 0;
+       font-size: 16px;
+       font-weight: 700;
+       letter-spacing: 0.08em;
+       text-transform: uppercase;
+     }
+
+     .scheduler-shortcuts-header p {
+       margin: 0.2rem 0 0;
+       color: var(--text-secondary);
+       font-size: 13px;
+     }
+
+     .scheduler-shortcuts-close {
+       display: flex;
+       width: 32px;
+       height: 32px;
+       align-items: center;
+       justify-content: center;
+       border-radius: 8px;
+       color: var(--text-secondary);
+       transition: background 120ms ease, color 120ms ease;
+     }
+
+     .scheduler-shortcuts-close:hover {
+       background: var(--bg-hover);
+       color: var(--text-primary);
+     }
+
+     .scheduler-shortcuts-grid {
+       display: grid;
+       grid-template-columns: repeat(2, minmax(0, 1fr));
+       gap: 0.75rem;
+       padding: 1rem;
+     }
+
+     .scheduler-shortcuts-group {
+       overflow: hidden;
+       border: 1px solid var(--border-default);
+       border-radius: 10px;
+       background: rgba(255, 255, 255, 0.035);
+     }
+
+     .scheduler-shortcuts-group:first-child {
+       grid-column: 1 / -1;
+     }
+
+     .scheduler-shortcuts-group h3 {
+       margin: 0;
+       padding: 0.75rem 0.85rem 0.5rem;
+       color: var(--brand-teal);
+       font-size: 11px;
+       font-weight: 700;
+       letter-spacing: 0.08em;
+       text-transform: uppercase;
+     }
+
+     .scheduler-shortcuts-list {
+       display: grid;
+       gap: 1px;
+     }
+
+     .scheduler-shortcut-row {
+       display: grid;
+       grid-template-columns: minmax(190px, 0.9fr) 1fr;
+       gap: 0.75rem;
+       align-items: center;
+       padding: 0.55rem 0.85rem;
+       background: rgba(255, 255, 255, 0.025);
+     }
+
+     .scheduler-shortcut-keys {
+       display: flex;
+       flex-wrap: wrap;
+       gap: 0.25rem;
+     }
+
+     .scheduler-shortcut-key {
+       display: inline-flex;
+       min-height: 22px;
+       align-items: center;
+       justify-content: center;
+       border: 1px solid var(--border-default);
+       border-bottom-color: var(--border-strong);
+       border-radius: 6px;
+       background: var(--bg-input);
+       color: var(--text-primary);
+       font-size: 12px;
+       font-weight: 700;
+       padding: 0 0.45rem;
+       box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18);
+     }
+
+     .scheduler-shortcut-label {
+       color: var(--text-secondary);
+       font-size: 14px;
+       line-height: 1.35;
+     }
+
+     @media (max-width: 720px) {
+       .scheduler-shortcuts-backdrop {
+         justify-content: center;
+         padding: 64px 12px 12px;
+       }
+       .scheduler-shortcuts-grid {
+         grid-template-columns: 1fr;
+       }
+       .scheduler-shortcuts-group:first-child {
+         grid-column: auto;
+       }
+       .scheduler-shortcut-row {
+         grid-template-columns: 1fr;
+       }
+     }
    
      /* ── Buttons (general) ── */
      .scheduler-btn {
@@ -1527,6 +1690,10 @@
    .scheduler-gantt-body.is-panning * {
      cursor: grabbing !important;
      user-select: none;
+   }
+
+   .scheduler-gantt-body.is-panning {
+     scroll-behavior: auto !important;
    }
 
    /* Slightly punchier non-working stripe contrast in dark mode so
