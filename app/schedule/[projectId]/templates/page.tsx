@@ -165,7 +165,7 @@ export default function TemplatesManagementPage({ params }: PageProps) {
       </header>
 
       {/* ── Page body ── */}
-      <main className="flex flex-1 flex-col px-6 py-8 max-w-5xl mx-auto w-full">
+      <main className="flex flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8 max-w-6xl mx-auto w-full">
 
         {/* Back + heading */}
         <div className="mb-8">
@@ -222,7 +222,9 @@ export default function TemplatesManagementPage({ params }: PageProps) {
         ) : (
           <div
             className="grid gap-4"
-            style={{ gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))" }}
+            style={{
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+            }}
           >
             {templates.map((tpl) => (
               <TemplateCard
