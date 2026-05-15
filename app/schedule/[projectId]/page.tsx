@@ -274,11 +274,11 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
       </header>
 
       {/* ── Main ── */}
-      <main className="flex flex-1 flex-col px-6 py-8 max-w-5xl mx-auto w-full">
+      <main className="flex flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8 max-w-6xl mx-auto w-full">
 
         {/* ── Page heading row ── */}
-        <div className="flex items-center justify-between mb-8">
-          <div>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between mb-8">
+          <div className="min-w-0">
             <h1 className="text-2xl font-semibold tracking-tight" style={{ color: "var(--text-bright)" }}>
               Schedules
             </h1>
@@ -301,7 +301,7 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
           </div>
 
             {!creating && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Bulk selection controls — only visible once at least
                   one schedule is in the list. Select-all toggles every
                   card; "Delete (N)" deletes only the checked ones. */}
@@ -664,7 +664,12 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
 
         ) : (
           /* ── Schedule list ── */
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div
+            className="grid gap-3"
+            style={{
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+            }}
+          >
             {schedules.map((schedule) => (
               <ScheduleCard
                 key={schedule.id}
@@ -1118,7 +1123,7 @@ function ScheduleCard({
               style={{
                 color: "var(--text-tertiary)",
                 background: "transparent",
-                opacity: hovered ? 1 : 0,
+                opacity: hovered ? 1 : 0.72,
                 transition: "opacity 150ms, color 150ms, background 150ms",
               }}
               onMouseEnter={(e) => {
@@ -1145,7 +1150,7 @@ function ScheduleCard({
               style={{
                 color: "var(--text-tertiary)",
                 background: "transparent",
-                opacity: hovered ? 1 : 0,
+                opacity: hovered ? 1 : 0.72,
                 transition: "opacity 150ms, color 150ms, background 150ms",
               }}
               onMouseEnter={(e) => {

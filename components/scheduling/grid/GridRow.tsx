@@ -217,7 +217,7 @@ function GridRowInner({
         borderBottom: "1px solid var(--grid-border-subtle)",
         position: "relative",
         cursor: "default",
-        transition: "background 80ms ease",
+        transition: "none",
       }}
       onMouseEnter={(e) => {
         if (!isSelected)
@@ -295,8 +295,22 @@ function GridRowInner({
           <div
             key={col.field}
             role="gridcell"
+            // `data-field` lets the workspace's keyboard-nav handler
+            // toggle the cell-focus ring directly via classList without
+            // a React re-render, which is critical for smooth Left/Right
+            // arrow-key holds (~30 keydowns/sec).
+            data-field={col.field}
             title={rawValue || undefined}
-            className="flex min-w-0 items-center"
+            // Cell focus ring is painted via a CSS class, NOT inline
+            // style. The workspace's keyboard handler manipulates this
+            // same class via DOM `classList` to suppress the ring during
+            // a fast key hold — that only works if the React-driven
+            // focus state ALSO uses the class (otherwise React's inline
+            // style would win and the ring would stay stuck on the old
+            // cell while the row backdrop slides).
+            className={`flex min-w-0 items-center${
+              isCellFocused && !isEditing ? " is-kbd-focused" : ""
+            }`}
             style={{
               width,
               minWidth: width,
@@ -308,13 +322,7 @@ function GridRowInner({
                   : col.align === "center"
                   ? "center"
                   : "flex-start",
-              boxShadow: isCellFocused && !isEditing
-                ? "inset 0 0 0 2px var(--brand-teal)"
-                : undefined,
-              background: isCellFocused && !isEditing
-                ? "rgba(45,189,182,0.08)"
-                : undefined,
-              transition: "box-shadow 80ms ease, background 80ms ease",
+              transition: "none",
             }}
             onClick={(e) => {
               // Single-click → focus this cell (Excel-like) AND select the row.
@@ -450,6 +458,7 @@ export const GridRow = memo(GridRowInner, (prev, next) => {
     prev.isChecked === next.isChecked &&
     prev.isExpanded === next.isExpanded &&
     prev.editingField === next.editingField &&
+    prev.focusedField === next.focusedField &&
     prev.hasChildren === next.hasChildren &&
     prev.columnWidths === next.columnWidths &&
     prev.columns === next.columns &&

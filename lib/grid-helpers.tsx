@@ -1,6 +1,22 @@
 import type { Dependency, Task } from "@/types";
 
 const DURATION_RE = /^\s*(-?\d+(?:\.\d+)?)\s*([mhdw])?\s*$/i;
+const ISO_DATE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+const MDY_DATE_RE = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/;
+const GRID_DATE_ERROR =
+  "Invalid date. Use M/D/YY, M/D/YYYY, YYYY-MM-DD, or an ISO date/time.";
+
+function makeUtcWorkStartDate(year: number, month: number, day: number) {
+  const date = new Date(Date.UTC(year, month - 1, day, 8, 0, 0, 0));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date;
+}
 
 export function parseDuration(value: string, hoursPerDay = 8) {
   const trimmed = value.trim();
@@ -23,32 +39,45 @@ export function parseDuration(value: string, hoursPerDay = 8) {
 export function parseGridDate(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return { date: null as Date | null, error: null as string | null };
-  const slashDate = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
-  const slashMatch = trimmed.match(slashDate);
-  if (slashMatch) {
-    const month = Number(slashMatch[1]);
-    const day = Number(slashMatch[2]);
-    const yearRaw = Number(slashMatch[3]);
-    const year = slashMatch[3].length === 2 ? 2000 + yearRaw : yearRaw;
-    if (month < 1 || month > 12 || day < 1 || day > 31) {
-      return { date: null, error: "Invalid date" };
+  if (trimmed.includes("T")) {
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      return { date: null, error: GRID_DATE_ERROR };
     }
-    const parsed = new Date(Date.UTC(year, month - 1, day, 8, 0, 0));
-    if (
-      parsed.getUTCFullYear() !== year ||
-      parsed.getUTCMonth() !== month - 1 ||
-      parsed.getUTCDate() !== day
-    ) {
-      return { date: null, error: "Invalid date" };
-    }
-    return { date: parsed, error: null as string | null };
+    const normalized = makeUtcWorkStartDate(
+      parsed.getUTCFullYear(),
+      parsed.getUTCMonth() + 1,
+      parsed.getUTCDate()
+    );
+    return { date: normalized ?? parsed, error: null as string | null };
   }
 
-  const parsed = new Date(trimmed.includes("T") ? trimmed : `${trimmed}T08:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) {
-    return { date: null, error: "Invalid date" };
+  const isoMatch = trimmed.match(ISO_DATE_RE);
+  if (isoMatch) {
+    const [, yearRaw, monthRaw, dayRaw] = isoMatch;
+    const normalized = makeUtcWorkStartDate(
+      Number(yearRaw),
+      Number(monthRaw),
+      Number(dayRaw)
+    );
+    if (!normalized) return { date: null, error: GRID_DATE_ERROR };
+    return { date: normalized, error: null as string | null };
   }
-  return { date: parsed, error: null as string | null };
+
+  const mdyMatch = trimmed.match(MDY_DATE_RE);
+  if (mdyMatch) {
+    const [, monthRaw, dayRaw, yearRaw] = mdyMatch;
+    const year = yearRaw.length === 2 ? 2000 + Number(yearRaw) : Number(yearRaw);
+    const normalized = makeUtcWorkStartDate(
+      year,
+      Number(monthRaw),
+      Number(dayRaw)
+    );
+    if (!normalized) return { date: null, error: GRID_DATE_ERROR };
+    return { date: normalized, error: null as string | null };
+  }
+
+  return { date: null, error: GRID_DATE_ERROR };
 }
 
 export function formatGridDate(value: string | Date | null | undefined) {

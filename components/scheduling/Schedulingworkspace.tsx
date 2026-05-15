@@ -199,6 +199,19 @@ const EMPTY_FILTERS: FilterState = {
   floatMax: "",
 };
 
+// Escape an arbitrary string so it can be safely embedded inside a CSS
+// attribute selector value. Used by the keyboard-nav highlight code to
+// query rows by `data-task-uid` — task UIDs are UUIDs in practice but
+// any unexpected character (`"`, `\`, etc.) would break the selector
+// and silently lose the highlight. Falls back to a manual escape when
+// `CSS.escape` isn't available (older runtimes, SSR, JSDOM).
+function cssEscape(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+}
+
 function getSortValue(task: Task, field: ColumnField): number | string {
   switch (field) {
     case "critical":
@@ -1371,6 +1384,7 @@ export function SchedulingWorkspace({
       clearSelectedTasks();
       if (selectedUids.length > 0) {
         checkTasks(selectedUids);
+        selectedTaskUidRef.current = selectedUids[selectedUids.length - 1];
         selectTask(selectedUids[selectedUids.length - 1]);
       }
 
@@ -1508,9 +1522,243 @@ export function SchedulingWorkspace({
   // `GridRow`'s `focusedField` prop) so the user can see exactly which
   // cell they're about to edit, just like a spreadsheet.
   const [focusedField, setFocusedField] = useState<ColumnField>("name");
+  const [keyboardTaskUid, setKeyboardTaskUid] = useState<string | null>(null);
+  const selectedTaskUidRef = useRef<string | null>(selectedTaskUid);
+  const focusedFieldRef = useRef<ColumnField>("name");
+  const keyboardSelectionTimerRef = useRef<number | null>(null);
+  const keyboardPaintRafRef = useRef<number | null>(null);
+  const keyboardVisualRef = useRef<{ taskUid: string | null; field: ColumnField | null }>({
+    taskUid: null,
+    field: null,
+  });
+
+  useEffect(() => {
+    if (!keyboardTaskUid) {
+      selectedTaskUidRef.current = selectedTaskUid;
+    }
+  }, [keyboardTaskUid, selectedTaskUid]);
+
+  useEffect(() => {
+    focusedFieldRef.current = focusedField;
+  }, [focusedField]);
+
+  useEffect(() => {
+    return () => {
+      if (keyboardSelectionTimerRef.current) {
+        window.clearTimeout(keyboardSelectionTimerRef.current);
+      }
+      if (keyboardPaintRafRef.current !== null) {
+        window.cancelAnimationFrame(keyboardPaintRafRef.current);
+      }
+      gridBodyRef.current?.classList.remove("is-suppressing-cell-ring");
+      if (navQueueFrameRef.current !== null) {
+        window.cancelAnimationFrame(navQueueFrameRef.current);
+      }
+      if (fieldQueueFrameRef.current !== null) {
+        window.cancelAnimationFrame(fieldQueueFrameRef.current);
+      }
+      if (idleFocusTimerRef.current) {
+        window.clearTimeout(idleFocusTimerRef.current);
+      }
+    };
+  }, []);
+
+  // ── Frame-paced navigation queue ───────────────────────────
+  // Each arrow keydown enqueues a signed step (+1 down, −1 up).
+  // A single requestAnimationFrame loop drains the queue ONE step
+  // per frame, so the highlight visibly visits every intermediate
+  // row at exactly the screen refresh rate. If the OS auto-repeat
+  // is faster than 60Hz, extra events queue up but the visual still
+  // shows every cell — no skipping. If it's slower, the queue
+  // empties between events and we just paint each one as it arrives.
+  const navQueueRef = useRef(0);
+  const navQueueFrameRef = useRef<number | null>(null);
+  // While the user is actively holding an arrow key the cell-focus
+  // ring is hidden — the user reported it "looks bad and messy"
+  // during fast traversal. This timer fires after a short idle
+  // (~140 ms, ~5× the OS auto-repeat period) and then re-paints the
+  // ring on the now-current cell so the user can see exactly where
+  // they landed.
+  const idleFocusTimerRef = useRef<number | null>(null);
+  const isNavigatingRef = useRef(false);
+
+  useEffect(() => {
+    if (keyboardTaskUid && !rowIndexMap.has(keyboardTaskUid)) {
+      setKeyboardTaskUid(null);
+    }
+  }, [keyboardTaskUid, rowIndexMap]);
+
+  const syncKeyboardSelection = useCallback(
+    (taskUid: string) => {
+      if (keyboardSelectionTimerRef.current) {
+        window.clearTimeout(keyboardSelectionTimerRef.current);
+      }
+      keyboardSelectionTimerRef.current = window.setTimeout(() => {
+        keyboardSelectionTimerRef.current = null;
+        selectTask(taskUid);
+        setKeyboardTaskUid(null);
+      }, 90);
+    },
+    [selectTask]
+  );
+
+  const selectTaskNow = useCallback(
+    (taskUid: string | null) => {
+      if (keyboardSelectionTimerRef.current) {
+        window.clearTimeout(keyboardSelectionTimerRef.current);
+        keyboardSelectionTimerRef.current = null;
+      }
+      selectedTaskUidRef.current = taskUid;
+      setKeyboardTaskUid(null);
+      selectTask(taskUid);
+    },
+    [selectTask]
+  );
+
+  const activeGridTaskUid = keyboardTaskUid ?? selectedTaskUid;
+
+  const paintKeyboardFocus = useCallback(
+    (
+      taskUid: string | null = selectedTaskUidRef.current,
+      field: ColumnField = focusedFieldRef.current,
+      // When `false` (used during a fast hold), only the row backdrop
+      // is painted — the per-cell teal outline ring is intentionally
+      // omitted because it visually flashes and "looks messy" when
+      // moving fast. The ring is restored after the user pauses for
+      // ~140 ms via the idle timer below.
+      paintCellRing = true
+    ) => {
+      const grid = gridBodyRef.current;
+      const gantt = ganttBodyRef.current;
+      const previous = keyboardVisualRef.current;
+
+      // Strip the previous frame's classes from BOTH panes — grid row,
+      // grid cell, AND the matching gantt-side bar wrapper. Without
+      // updating the gantt side here the user sees the grid highlight
+      // glide while the gantt selection stays stuck on the old row
+      // (the desync visible in the user's video).
+      if (previous.taskUid && previous.taskUid !== taskUid) {
+        if (grid) {
+          const prevRow = grid.querySelector<HTMLElement>(
+            `[data-task-uid="${cssEscape(previous.taskUid)}"]`
+          );
+          if (prevRow) {
+            prevRow.classList.remove("is-kbd-selected");
+            prevRow
+              .querySelectorAll<HTMLElement>(".is-kbd-focused")
+              .forEach((el) => el.classList.remove("is-kbd-focused"));
+          }
+        }
+        if (gantt) {
+          const prevBar = gantt.querySelector<HTMLElement>(
+            `[data-gantt-task-uid="${cssEscape(previous.taskUid)}"]`
+          );
+          if (prevBar) prevBar.classList.remove("is-kbd-selected");
+        }
+      } else if (grid && previous.taskUid && previous.field && previous.field !== field) {
+        // Same row, different focused cell — only swap the cell ring.
+        const prevRow = grid.querySelector<HTMLElement>(
+          `[data-task-uid="${cssEscape(previous.taskUid)}"]`
+        );
+        if (prevRow) {
+          const prevCell = prevRow.querySelector<HTMLElement>(
+            `[data-field="${cssEscape(previous.field)}"]`
+          );
+          if (prevCell) prevCell.classList.remove("is-kbd-focused");
+        }
+      }
+
+      if (!taskUid) {
+        keyboardVisualRef.current = { taskUid: null, field: null };
+        return false;
+      }
+
+      // Paint the new selection on both panes.
+      let painted = false;
+      if (grid) {
+        const rowEl = grid.querySelector<HTMLElement>(
+          `[data-task-uid="${cssEscape(taskUid)}"]`
+        );
+        if (rowEl) {
+          rowEl.classList.add("is-kbd-selected");
+          if (paintCellRing) {
+            const nextCell = rowEl.querySelector<HTMLElement>(
+              `[data-field="${cssEscape(field)}"]`
+            );
+            if (nextCell) nextCell.classList.add("is-kbd-focused");
+          }
+          painted = true;
+        }
+      }
+      if (gantt) {
+        const barEl = gantt.querySelector<HTMLElement>(
+          `[data-gantt-task-uid="${cssEscape(taskUid)}"]`
+        );
+        if (barEl) {
+          barEl.classList.add("is-kbd-selected");
+          painted = true;
+        }
+      }
+
+      keyboardVisualRef.current = { taskUid, field };
+      return painted;
+    },
+    []
+  );
+
+  const scheduleKeyboardPaint = useCallback(
+    (taskUid: string | null = selectedTaskUidRef.current, field: ColumnField = focusedFieldRef.current) => {
+      if (keyboardPaintRafRef.current !== null) {
+        window.cancelAnimationFrame(keyboardPaintRafRef.current);
+      }
+      keyboardPaintRafRef.current = window.requestAnimationFrame(() => {
+        keyboardPaintRafRef.current = window.requestAnimationFrame(() => {
+          keyboardPaintRafRef.current = null;
+          paintKeyboardFocus(taskUid, field);
+        });
+      });
+    },
+    [paintKeyboardFocus]
+  );
+
+  // Once React commits the keyboard-selected row (via the 90ms debounce
+  // in `syncKeyboardSelection`), the React-driven `isSelected` prop will
+  // paint the highlight on the row. Strip the DOM-direct classes from
+  // every grid row so we don't end up double-highlighting (or worse,
+  // leaving an orphan highlight on a row whose data has shifted under
+  // the virtualizer).
+  useEffect(() => {
+    const grid = gridBodyRef.current;
+    const gantt = ganttBodyRef.current;
+    if (grid) {
+      grid.classList.remove("is-suppressing-cell-ring");
+      grid
+        .querySelectorAll<HTMLElement>(".is-kbd-selected")
+        .forEach((el) => el.classList.remove("is-kbd-selected"));
+      grid
+        .querySelectorAll<HTMLElement>(".is-kbd-focused")
+        .forEach((el) => {
+          const row = el.closest<HTMLElement>("[data-task-uid]");
+          const isActiveCell =
+            row?.dataset.taskUid === activeGridTaskUid &&
+            el.dataset.field === focusedField;
+          if (!isActiveCell) el.classList.remove("is-kbd-focused");
+        });
+    }
+    // Strip the gantt-side DOM-direct class too — otherwise after the
+    // React commit the gantt would briefly show two overlapping
+    // selection backdrops (the React `var(--sched-selected)` and the
+    // CSS-rule one) until the next key press.
+    if (gantt) {
+      gantt
+        .querySelectorAll<HTMLElement>(".is-kbd-selected")
+        .forEach((el) => el.classList.remove("is-kbd-selected"));
+    }
+    keyboardVisualRef.current = { taskUid: null, field: null };
+  }, [activeGridTaskUid, focusedField]);
 
   const revealGridField = useCallback(
-    (field: ColumnField) => {
+    (field: ColumnField, behavior: ScrollBehavior = "auto") => {
       const grid = gridBodyRef.current;
       if (!grid) return;
       let left = 32; // checkbox column
@@ -1520,11 +1768,11 @@ export function SchedulingWorkspace({
           const right = left + width;
           const padding = 16;
           if (left < grid.scrollLeft + padding) {
-            grid.scrollTo({ left: Math.max(0, left - padding), behavior: "smooth" });
+            grid.scrollTo({ left: Math.max(0, left - padding), behavior });
           } else if (right > grid.scrollLeft + grid.clientWidth - padding) {
             grid.scrollTo({
               left: right - grid.clientWidth + padding,
-              behavior: "smooth",
+              behavior,
             });
           }
           return;
@@ -1535,23 +1783,228 @@ export function SchedulingWorkspace({
     [columnWidths, visibleColumns]
   );
 
+  // ── Idle-restored cell-focus ring ──────────────────────────
+  // While the queue is draining (i.e. user is holding an arrow key)
+  // we paint only the row backdrop. Once the queue empties AND the
+  // user has been still for ~140 ms, this fires and:
+  //   (a) re-paints the teal cell-focus ring on the now-stable cell
+  //       (DOM-direct, instant);
+  //   (b) commits the latest field & task to React state so panels
+  //       (Task Details, etc.) update with the cell the user landed
+  //       on. Both happen in the SAME tick so React's inline-style
+  //       ring and our DOM-direct ring don't fight each other.
+  const armIdleFocusRing = useCallback(() => {
+    if (idleFocusTimerRef.current) {
+      window.clearTimeout(idleFocusTimerRef.current);
+    }
+    idleFocusTimerRef.current = window.setTimeout(() => {
+      idleFocusTimerRef.current = null;
+      isNavigatingRef.current = false;
+      gridBodyRef.current?.classList.remove("is-suppressing-cell-ring");
+      paintKeyboardFocus(
+        selectedTaskUidRef.current,
+        focusedFieldRef.current,
+        true /* paintCellRing */
+      );
+      // Commit the React state for the field we landed on. Done here
+      // (not per-frame inside the drain) so React doesn't repaint the
+      // ring strobing through transit cells.
+      setFocusedField((prev) =>
+        prev === focusedFieldRef.current ? prev : focusedFieldRef.current
+      );
+    }, 140);
+  }, [paintKeyboardFocus]);
+
+  // Column navigation (Left/Right). Same frame-paced queue as row
+  // navigation so holding ←/→ visibly walks through every column at
+  // the screen refresh rate. The teal cell-focus ring is suppressed
+  // while the queue is draining (it would strobe across columns) and
+  // re-painted on the final cell after the idle timer fires.
+  const focusedFieldCommitRafRef = useRef<number | null>(null);
+  const fieldQueueRef = useRef(0);
+  const fieldQueueFrameRef = useRef<number | null>(null);
+
+  const drainFieldQueue = useCallback(() => {
+    fieldQueueFrameRef.current = null;
+    if (!selectedTaskUidRef.current || visibleColumns.length === 0 || fieldQueueRef.current === 0) {
+      armIdleFocusRing();
+      return;
+    }
+    const direction = fieldQueueRef.current > 0 ? 1 : -1;
+    fieldQueueRef.current -= direction;
+
+    const currentIndex = Math.max(
+      0,
+      visibleColumns.findIndex((c) => c.field === focusedFieldRef.current)
+    );
+    const nextIndex = Math.max(
+      0,
+      Math.min(visibleColumns.length - 1, currentIndex + direction)
+    );
+    const nextField = visibleColumns[nextIndex]?.field;
+    if (!nextField) {
+      armIdleFocusRing();
+      return;
+    }
+    focusedFieldRef.current = nextField;
+    // Repaint the row-level highlight only — no per-cell ring during
+    // the drain (the user explicitly asked for the ring to appear
+    // only when stopped).
+    paintKeyboardFocus(selectedTaskUidRef.current, nextField, /*paintCellRing*/ false);
+    revealGridField(nextField);
+
+    // IMPORTANT: do NOT call setFocusedField here. React's
+    // `focusedField` state drives an inline `boxShadow`/`background`
+    // on the GridRow cell — if we commit per frame, React paints the
+    // blue ring via inline style on every step, which overrides our
+    // DOM-direct .is-kbd-focused removal and the user sees the ring
+    // strobe back and forth between cells. Defer the React commit
+    // until `armIdleFocusRing` fires after the drain ends.
+
+    if (fieldQueueRef.current !== 0) {
+      fieldQueueFrameRef.current = window.requestAnimationFrame(drainFieldQueue);
+    } else {
+      armIdleFocusRing();
+    }
+  }, [armIdleFocusRing, paintKeyboardFocus, revealGridField, visibleColumns]);
+
   const moveFocusedField = useCallback(
     (delta: number) => {
-      if (!selectedTaskUid || visibleColumns.length === 0) return;
-      const currentIndex = Math.max(
-        0,
-        visibleColumns.findIndex((c) => c.field === focusedField)
-      );
-      const nextIndex = Math.max(
-        0,
-        Math.min(visibleColumns.length - 1, currentIndex + delta)
-      );
-      const nextField = visibleColumns[nextIndex]?.field;
-      if (!nextField) return;
-      setFocusedField(nextField);
-      requestAnimationFrame(() => revealGridField(nextField));
+      if (!selectedTaskUidRef.current || visibleColumns.length === 0) return;
+      gridBodyRef.current?.classList.add("is-suppressing-cell-ring");
+      // First step of a hold — clear any visible focus ring so the
+      // drain doesn't strobe through cells.
+      if (!isNavigatingRef.current) {
+        const grid = gridBodyRef.current;
+        if (grid) {
+          grid.classList.add("is-suppressing-cell-ring");
+          grid
+            .querySelectorAll<HTMLElement>(".is-kbd-focused")
+            .forEach((el) => el.classList.remove("is-kbd-focused"));
+        }
+        isNavigatingRef.current = true;
+      }
+      if (idleFocusTimerRef.current) {
+        window.clearTimeout(idleFocusTimerRef.current);
+        idleFocusTimerRef.current = null;
+      }
+      fieldQueueRef.current += delta;
+      if (fieldQueueFrameRef.current === null) {
+        fieldQueueFrameRef.current = window.requestAnimationFrame(drainFieldQueue);
+      }
     },
-    [focusedField, revealGridField, selectedTaskUid, visibleColumns]
+    [drainFieldQueue, visibleColumns.length]
+  );
+
+  const revealGridRow = useCallback((index: number) => {
+    const gantt = ganttBodyRef.current;
+    if (!gantt) return false;
+
+    const rowTop = index * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const viewportTop = gantt.scrollTop;
+    const viewportBottom = viewportTop + gantt.clientHeight;
+    const edgeBuffer = ROW_HEIGHT * 2;
+
+    let nextTop = viewportTop;
+    if (rowTop < viewportTop + edgeBuffer) {
+      nextTop = Math.max(0, rowTop - edgeBuffer);
+    } else if (rowBottom > viewportBottom - edgeBuffer) {
+      nextTop = rowBottom - gantt.clientHeight + edgeBuffer;
+    }
+
+    if (nextTop !== viewportTop) {
+      gantt.scrollTop = nextTop;
+      if (gridBodyRef.current) {
+        gridBodyRef.current.scrollTop = nextTop;
+      }
+      return true;
+    }
+    return false;
+  }, []);
+
+  // ── Frame-paced row navigation ─────────────────────────────
+  // `enqueueRowMove(±1)` pushes a step into navQueueRef and starts
+  // a rAF loop that drains exactly one step per frame. Holding the
+  // arrow key fires keydowns at OS auto-repeat (~30 Hz); the queue
+  // ensures we paint every intermediate row at the screen's refresh
+  // rate so the highlight visibly walks through each cell instead of
+  // teleporting / skipping. The cell-focus ring stays hidden during
+  // the drain — only the row backdrop animates — and is restored by
+  // `armIdleFocusRing` after the user pauses.
+  const drainNavQueue = useCallback(() => {
+    navQueueFrameRef.current = null;
+    const grid = gridBodyRef.current;
+    if (!grid || flatRows.length === 0 || navQueueRef.current === 0) {
+      isNavigatingRef.current = false;
+      armIdleFocusRing();
+      return;
+    }
+
+    const direction = navQueueRef.current > 0 ? 1 : -1;
+    navQueueRef.current -= direction;
+
+    const currentUid = selectedTaskUidRef.current;
+    const currentIdx = currentUid ? rowIndexMap.get(currentUid) ?? -1 : -1;
+    const startIdx = currentIdx < 0 ? (direction > 0 ? -1 : flatRows.length) : currentIdx;
+    const nextIdx = Math.max(0, Math.min(flatRows.length - 1, startIdx + direction));
+    const target = flatRows[nextIdx];
+    if (!target) {
+      isNavigatingRef.current = false;
+      armIdleFocusRing();
+      return;
+    }
+
+    const nextUid = target.task.task_uid;
+    selectedTaskUidRef.current = nextUid;
+    // Row backdrop only — NO cell ring. The ring would strobe
+    // distractingly during a fast hold.
+    paintKeyboardFocus(nextUid, focusedFieldRef.current, /*paintCellRing*/ false);
+    revealGridRow(nextIdx);
+    syncKeyboardSelection(nextUid);
+
+    if (navQueueRef.current !== 0) {
+      navQueueFrameRef.current = window.requestAnimationFrame(drainNavQueue);
+    } else {
+      // Queue drained — wait for idle, then bring back the ring.
+      isNavigatingRef.current = false;
+      armIdleFocusRing();
+    }
+  }, [
+    armIdleFocusRing,
+    flatRows,
+    paintKeyboardFocus,
+    revealGridRow,
+    rowIndexMap,
+    syncKeyboardSelection,
+  ]);
+
+  const enqueueRowMove = useCallback(
+    (direction: number) => {
+      if (flatRows.length === 0) return;
+      // Hide the cell ring immediately on the FIRST keydown of a hold
+      // so the user never sees it strobe between rows. The ring will
+      // come back via `armIdleFocusRing` once the queue drains.
+      if (!isNavigatingRef.current) {
+        const grid = gridBodyRef.current;
+        if (grid) {
+          grid
+            .querySelectorAll<HTMLElement>(".is-kbd-focused")
+            .forEach((el) => el.classList.remove("is-kbd-focused"));
+        }
+        isNavigatingRef.current = true;
+      }
+      // Cancel any pending idle restore — we're moving again.
+      if (idleFocusTimerRef.current) {
+        window.clearTimeout(idleFocusTimerRef.current);
+        idleFocusTimerRef.current = null;
+      }
+      navQueueRef.current += direction;
+      if (navQueueFrameRef.current === null) {
+        navQueueFrameRef.current = window.requestAnimationFrame(drainNavQueue);
+      }
+    },
+    [drainNavQueue, flatRows.length]
   );
 
   const commitEdit = useCallback(
@@ -1819,7 +2272,7 @@ export function SchedulingWorkspace({
 
   const selectAndRevealTask = useCallback(
     (taskUid: string, revealHorizontal = false) => {
-      selectTask(taskUid);
+      selectTaskNow(taskUid);
       if (!revealHorizontal) return;
       const task = taskMap.get(taskUid);
       const anchorDate = task?.start_at ?? task?.finish_at;
@@ -1829,7 +2282,7 @@ export function SchedulingWorkspace({
         );
       }
     },
-    [selectTask, taskMap, dateRange, pxPerDay, scrollGanttToX]
+    [selectTaskNow, taskMap, dateRange, pxPerDay, scrollGanttToX]
   );
 
   // ── Gantt interaction (drag, resize, connect) ──────────────
@@ -1837,12 +2290,12 @@ export function SchedulingWorkspace({
     (taskUid: string, event?: ReactMouseEvent) => {
       if (event?.ctrlKey || event?.metaKey) {
         toggleTaskSelection(taskUid);
-        selectTask(taskUid);
+        selectTaskNow(taskUid);
         return;
       }
       selectAndRevealTask(taskUid, false);
     },
-    [selectAndRevealTask, selectTask, toggleTaskSelection]
+    [selectAndRevealTask, selectTaskNow, toggleTaskSelection]
   );
 
   const handleCommitMove = useCallback(
@@ -2205,12 +2658,12 @@ export function SchedulingWorkspace({
       {
         onSuccess: (data) => {
           if (data.task) {
-            selectTask(data.task.task_uid);
+            selectTaskNow(data.task.task_uid);
           }
         },
       }
     );
-  }, [createTaskMutation, selectedTaskUid, taskMap]);
+  }, [createTaskMutation, selectTaskNow, selectedTaskUid, taskMap]);
 
   const requestDeleteTasks = useCallback(
     (taskUids: string[]) => {
@@ -2330,8 +2783,10 @@ export function SchedulingWorkspace({
         return;
       }
 
-      const selectedIdx = selectedTaskUid
-        ? flatRows.findIndex((r) => r.task.task_uid === selectedTaskUid)
+      const activeTaskUid = selectedTaskUidRef.current;
+      const activeField = focusedFieldRef.current;
+      const selectedIdx = activeTaskUid
+        ? rowIndexMap.get(activeTaskUid) ?? -1
         : -1;
 
       // Excel-style cell navigation:
@@ -2341,26 +2796,26 @@ export function SchedulingWorkspace({
       //   Enter        → edit the focused cell (then move down on commit)
       // Indent/Outdent moved to Alt+Shift+Right / Alt+Shift+Left so the
       // primary Tab key matches Excel/Sheets behaviour the user asked for.
-      if (e.key === "Tab" && selectedTaskUid) {
+      if (e.key === "Tab" && activeTaskUid) {
         e.preventDefault();
         if (e.altKey && e.shiftKey) {
-          handleIndentOutdent(selectedTaskUid, !e.shiftKey);
+          handleIndentOutdent(activeTaskUid, !e.shiftKey);
           return;
         }
         moveFocusedField(e.shiftKey ? -1 : 1);
         return;
       }
-      if (e.key === "F2" && selectedTaskUid) {
+      if (e.key === "F2" && activeTaskUid) {
         e.preventDefault();
-        const col = visibleColumns.find((c) => c.field === focusedField);
+        const col = visibleColumns.find((c) => c.field === activeField);
         if (col?.editable) {
-          setEditing({ taskUid: selectedTaskUid, field: focusedField });
+          setEditing({ taskUid: activeTaskUid, field: activeField });
         }
         return;
       }
       if (
         e.key === "Delete" &&
-        (selectedTaskUids.length > 0 || selectedTaskUid) &&
+        (selectedTaskUids.length > 0 || activeTaskUid) &&
         (e.metaKey || e.ctrlKey)
       ) {
         e.preventDefault();
@@ -2369,24 +2824,63 @@ export function SchedulingWorkspace({
       }
       // ── Row navigation (MS-Project-style) ─────────────────────
       // Up/Down move the selected row, Home/End jump to ends,
-      // PageUp/PageDown move ten rows at a time, Left/Right collapse
-      // or expand the current row (or jump to parent / first child),
-      // and Space toggles expand/collapse on a summary.
+      // PageUp/PageDown move ten rows at a time, Left/Right move
+      // across columns Excel-style, and Space toggles expand/collapse
+      // on a summary.
+      //
+      // PERFORMANCE: holding an arrow key fires keydowns at ~30 Hz.
+      // Calling setKeyboardTaskUid() per keydown caused the grid to
+      // freeze because the workspace re-render is expensive (it runs
+      // the whole virtualizer + scroll cascade). We bypass React for
+      // the visual highlight: we synchronously update DOM classes on
+      // the row elements via `data-task-uid`, so the teal selection
+      // border tracks the key hold at native speed. The actual React
+      // state commit (`setKeyboardTaskUid` / global `selectTask`) only
+      // fires after the user pauses for 90ms, via the existing
+      // `syncKeyboardSelection` debounce.
+      // Used for one-shot jumps (Home / End / PageUp / PageDown). For
+      // continuous holds (ArrowUp / ArrowDown) we use `enqueueRowMove`
+      // which paces movement at one cell per frame and hides the cell
+      // ring during the drain.
       const moveTo = (idx: number) => {
         const clamped = Math.max(0, Math.min(flatRows.length - 1, idx));
         const target = flatRows[clamped];
         if (!target) return;
-        selectTask(target.task.task_uid);
-        requestAnimationFrame(() => revealGridField(focusedField));
-        virtualizer.scrollToIndex(clamped, { align: "auto" });
+        const nextUid = target.task.task_uid;
+        selectedTaskUidRef.current = nextUid;
+
+        // Cancel any in-flight nav queue so a Home/End jump beats a
+        // pending arrow-key drain.
+        navQueueRef.current = 0;
+        if (navQueueFrameRef.current !== null) {
+          window.cancelAnimationFrame(navQueueFrameRef.current);
+          navQueueFrameRef.current = null;
+        }
+        isNavigatingRef.current = false;
+        if (idleFocusTimerRef.current) {
+          window.clearTimeout(idleFocusTimerRef.current);
+          idleFocusTimerRef.current = null;
+        }
+
+        paintKeyboardFocus(nextUid, focusedFieldRef.current, /*paintCellRing*/ true);
+        revealGridField(focusedFieldRef.current);
+        const scrolled = revealGridRow(clamped);
+        if (scrolled) {
+          scheduleKeyboardPaint(nextUid, focusedFieldRef.current);
+        }
+        syncKeyboardSelection(nextUid);
       };
 
       if (e.key === "ArrowDown" && flatRows.length > 0) {
         e.preventDefault();
-        moveTo(selectedIdx < 0 ? 0 : selectedIdx + 1);
+        // Frame-paced queue: visits every cell at screen refresh rate
+        // and hides the cell ring during the drain (it comes back when
+        // the user pauses). Avoids both the freeze AND the visual
+        // strobing the user reported.
+        enqueueRowMove(+1);
       } else if (e.key === "ArrowUp" && flatRows.length > 0) {
         e.preventDefault();
-        moveTo(selectedIdx < 0 ? 0 : selectedIdx - 1);
+        enqueueRowMove(-1);
       } else if (e.key === "Home" && flatRows.length > 0) {
         e.preventDefault();
         moveTo(0);
@@ -2399,39 +2893,42 @@ export function SchedulingWorkspace({
       } else if (e.key === "PageUp" && flatRows.length > 0) {
         e.preventDefault();
         moveTo((selectedIdx < 0 ? 0 : selectedIdx) - 10);
-      } else if (e.key === "ArrowRight" && selectedTaskUid && e.altKey && e.shiftKey) {
+      } else if (e.key === "ArrowRight" && activeTaskUid && e.altKey && e.shiftKey) {
         // Alt+Right → next column (Excel-style alternate to Tab).
         e.preventDefault();
-        handleIndentOutdent(selectedTaskUid, true);
-      } else if (e.key === "ArrowLeft" && selectedTaskUid && e.altKey && e.shiftKey) {
+        handleIndentOutdent(activeTaskUid, true);
+      } else if (e.key === "ArrowLeft" && activeTaskUid && e.altKey && e.shiftKey) {
         // Alt+Left → previous column (Excel-style alternate to Shift+Tab).
         e.preventDefault();
-        handleIndentOutdent(selectedTaskUid, false);
-      } else if (e.key === "ArrowRight" && selectedTaskUid) {
+        handleIndentOutdent(activeTaskUid, false);
+      } else if (e.key === "ArrowRight" && activeTaskUid) {
         e.preventDefault();
         moveFocusedField(1);
-      } else if (e.key === "ArrowLeft" && selectedTaskUid) {
+      } else if (e.key === "ArrowLeft" && activeTaskUid) {
         e.preventDefault();
         moveFocusedField(-1);
       } else if (
         e.key === " " &&
-        selectedTaskUid &&
+        activeTaskUid &&
         flatRows[selectedIdx]?.hasChildren
       ) {
         e.preventDefault();
-        toggleExpand(selectedTaskUid);
-      } else if (e.key === "Enter" && selectedTaskUid) {
+        toggleExpand(activeTaskUid);
+      } else if (e.key === "Enter" && activeTaskUid) {
         // Excel-style: Enter edits the currently focused field. If the
         // focused column isn't editable (e.g. a computed field), fall
         // back to editing the name. The CellEditor commits on Enter and
         // the existing handler moves selection down.
         e.preventDefault();
-        const col = visibleColumns.find((c) => c.field === focusedField);
+        const field = focusedFieldRef.current;
+        const col = visibleColumns.find((c) => c.field === field);
         const fieldToEdit: ColumnField =
-          col?.editable ? focusedField : "name";
-        setEditing({ taskUid: selectedTaskUid, field: fieldToEdit });
+          col?.editable ? field : "name";
+        focusedFieldRef.current = fieldToEdit;
+        setFocusedField(fieldToEdit);
+        setEditing({ taskUid: activeTaskUid, field: fieldToEdit });
       } else if (e.key === "Escape") {
-        selectTask(null);
+        selectTaskNow(null);
         closeSidePanels();
       }
     };
@@ -2440,19 +2937,19 @@ export function SchedulingWorkspace({
   }, [
     closeSidePanels,
     flatRows,
-    selectedTaskUid,
     selectedTaskUids.length,
     editing,
-    virtualizer,
-    selectTask,
+    rowIndexMap,
     handleDeleteSelectedTask,
     handleIndentOutdent,
-    collapsedTasks,
     toggleExpand,
-    tasks,
-    focusedField,
     moveFocusedField,
+    paintKeyboardFocus,
     revealGridField,
+    revealGridRow,
+    scheduleKeyboardPaint,
+    syncKeyboardSelection,
+    selectTaskNow,
     visibleColumns,
   ]);
 
@@ -3666,7 +4163,7 @@ export function SchedulingWorkspace({
                       tasks={tasks}
                       dependencies={dependencies}
                       taskMap={taskMap}
-                      isSelected={selectedTaskUid === row.task.task_uid}
+                      isSelected={activeGridTaskUid === row.task.task_uid}
                       isChecked={checkedTaskUidSet.has(row.task.task_uid)}
                       hasChildren={row.hasChildren}
                       isExpanded={!collapsedTasks.has(row.task.task_uid)}
@@ -3679,7 +4176,7 @@ export function SchedulingWorkspace({
                       // unselected rows render plain so the eye isn't
                       // distracted by per-cell highlights everywhere.
                       focusedField={
-                        selectedTaskUid === row.task.task_uid ? focusedField : null
+                        activeGridTaskUid === row.task.task_uid ? focusedField : null
                       }
                       columnWidths={columnWidths}
                       columns={visibleColumns}
@@ -3695,10 +4192,15 @@ export function SchedulingWorkspace({
                       }
                       onToggleExpand={() => toggleExpand(row.task.task_uid)}
                       onStartEdit={(field) => {
+                        selectedTaskUidRef.current = row.task.task_uid;
+                        focusedFieldRef.current = field;
                         setFocusedField(field);
                         setEditing({ taskUid: row.task.task_uid, field });
                       }}
-                      onFocusCell={(field) => setFocusedField(field)}
+                      onFocusCell={(field) => {
+                        focusedFieldRef.current = field;
+                        setFocusedField(field);
+                      }}
                       onCommitEdit={(field, value) =>
                         commitEdit(row.task.task_uid, field, value)
                       }
@@ -3853,7 +4355,7 @@ export function SchedulingWorkspace({
                 const row = flatRows[vRow.index];
                 if (!row) return null;
                 const isTaskSelected =
-                  selectedTaskUid === row.task.task_uid ||
+                  activeGridTaskUid === row.task.task_uid ||
                   checkedTaskUidSet.has(row.task.task_uid);
                 const rowDragState =
                   dragState?.taskUid === row.task.task_uid ||
@@ -3863,14 +4365,33 @@ export function SchedulingWorkspace({
                 return (
                   <div
                     key={`bar-${row.task.task_uid}`}
-                    className="absolute left-0"
+                    // `data-gantt-task-uid` lets the keyboard-nav
+                    // handler in this same file paint the row-level
+                    // selection highlight via direct classList toggle —
+                    // mirroring the grid's `data-task-uid` pattern. The
+                    // bar wrapper paints the `is-kbd-selected` highlight
+                    // through a CSS rule (see globals.css), so during a
+                    // key hold the gantt highlight stays in lock-step
+                    // with the grid highlight without any React render.
+                    data-gantt-task-uid={row.task.task_uid}
+                    className={`absolute left-0 ${
+                      isTaskSelected ? "is-react-selected" : ""
+                    }`}
                     style={{
                       top: vRow.start,
                       width: ganttCanvasWidth,
                       height: vRow.size,
                     }}
                   >
-                    {/* Selection highlight behind bar */}
+                    {/* Selection highlight backdrop. Always rendered so
+                        the DOM-direct highlight (`is-kbd-selected` class
+                        on the wrapper) can show it via CSS without a
+                        React re-render. The React-driven path uses the
+                        `is-react-selected` class on the wrapper for the
+                        same effect. */}
+                    <div
+                      className="gantt-row-selection-bg absolute inset-0 pointer-events-none"
+                    />
                     {isTaskSelected && (
                       <div
                         className="absolute inset-0 pointer-events-none"

@@ -718,7 +718,13 @@ function InteractiveGanttRowInner({
       {/* Label OUTSIDE bar — plain text to the right, no background pill.
           MS-Project style: clean, professional, no visual clutter on the bar. */}
       <div
-        className="pointer-events-none absolute flex items-center"
+        className="absolute flex items-center"
+        data-gantt-bar="true"
+        onMouseDown={handleMouseDown}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelect(e);
+        }}
         style={{
           left: barWidth + 5,
           top: 0,
@@ -726,6 +732,8 @@ function InteractiveGanttRowInner({
           maxWidth: 260,
           overflow: "visible",
           whiteSpace: "nowrap",
+          cursor: isDragging ? "grabbing" : "grab",
+          pointerEvents: "auto",
         }}
       >
         <LabelPill

@@ -1743,6 +1743,49 @@
      border-color: rgba(220, 38, 38, 0.40);
    }
 
+   /* ── Keyboard nav highlight (DOM-direct, no React render) ──
+      The arrow-key handler in Schedulingworkspace.tsx toggles these
+      classes via element.classList — no React state update — so the
+      highlight tracks the key hold at native auto-repeat speed.
+      `is-kbd-selected` is set on the row container (matches by
+      `data-task-uid`); `is-kbd-focused` is set on the active cell
+      inside that row (matches by `data-field`). Visual style mirrors
+      the React-driven `isSelected` / `focusedField` paths so the
+      highlight looks identical regardless of which mechanism set it. */
+   .scheduler-grid-pane [data-task-uid].is-kbd-selected {
+     background: var(--bg-grid-selected) !important;
+     box-shadow: inset 3px 0 0 0 var(--brand-teal);
+   }
+   /* Cell focus ring — works whether painted by the workspace's
+      DOM-direct keyboard handler OR by GridRow's React-driven
+      `focusedField` prop (both routes add the same class). The rule
+      is scoped to ANY `.is-kbd-focused` cell, not only inside
+      `.is-kbd-selected` rows, so React's per-row "isCellFocused" prop
+      still produces the expected ring after the workspace commits the
+      final selection. */
+   .scheduler-grid-pane [data-field].is-kbd-focused {
+     box-shadow: inset 0 0 0 2px var(--brand-teal);
+     background: rgba(45, 189, 182, 0.10);
+   }
+   .scheduler-grid-pane.is-suppressing-cell-ring [data-field].is-kbd-focused {
+     box-shadow: none !important;
+     background: transparent !important;
+   }
+
+   /* Gantt-side companion: when the keyboard handler tags a row with
+      `is-kbd-selected` on the bar wrapper, paint the row backdrop via
+      the always-mounted `.gantt-row-selection-bg` child. Same visual
+      weight as React's `var(--sched-selected)` overlay so the gantt
+      side stays in lock-step with the grid during a key hold without
+      a React render. */
+   .scheduler-gantt-body [data-gantt-task-uid].is-kbd-selected
+     > .gantt-row-selection-bg {
+     background: var(--sched-selected);
+   }
+   .scheduler-gantt-body [data-gantt-task-uid] > .gantt-row-selection-bg {
+     background: transparent;
+   }
+
    /* Connector handles — slightly more visible against light bg */
    [data-theme="light"] .gantt-connector-handle {
      background: #FFFFFF;
