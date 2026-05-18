@@ -55,6 +55,9 @@ export function TaskGrid({ projectId, scheduleId, hoursPerDay = 8 }: TaskGridPro
   /* ── Bulk delete state ── */
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const checkedCount = checkedTaskUids.size;
+  const checkedMilestoneActive =
+    checkedCount > 0 &&
+    Array.from(checkedTaskUids).every((uid) => Boolean(taskMap.get(uid)?.is_milestone));
 
   /* ── Column widths ── */
   const [columnWidths, setColumnWidths] = useState<Record<ColumnField, number>>(() => {
@@ -277,9 +280,21 @@ export function TaskGrid({ projectId, scheduleId, hoursPerDay = 8 }: TaskGridPro
             type="button"
             onClick={() => {
               const uids = Array.from(checkedTaskUids);
-              uids.forEach((uid) =>
-                updateTaskMutation.mutate({ taskUid: uid, patch: { is_milestone: true, duration_minutes: 0 } })
-              );
+              uids.forEach((uid) => {
+                const task = taskMap.get(uid);
+                if (!task) return;
+                updateTaskMutation.mutate({
+                  taskUid: uid,
+                  patch: checkedMilestoneActive
+                    ? {
+                        is_milestone: false,
+                        ...(task.duration_minutes <= 0
+                          ? { duration_minutes: Math.max(60, hoursPerDay * 60) }
+                          : {}),
+                      }
+                    : { is_milestone: true, duration_minutes: 0 },
+                });
+              });
               uncheckAllTasks();
             }}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium shrink-0 transition-colors"
@@ -292,10 +307,10 @@ export function TaskGrid({ projectId, scheduleId, hoursPerDay = 8 }: TaskGridPro
               e.currentTarget.style.background = "rgba(255,255,255,0.04)";
               e.currentTarget.style.color = "var(--text-secondary)";
             }}
-            title="Set selected tasks as milestones"
+            title={checkedMilestoneActive ? "Clear milestone from selected tasks" : "Set selected tasks as milestones"}
           >
             <Diamond className="h-3 w-3" />
-            Set Milestone
+            {checkedMilestoneActive ? "Clear Milestone" : "Set Milestone"}
           </button>
 
           {/* Set Inspection */}

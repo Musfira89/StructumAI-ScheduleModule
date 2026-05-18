@@ -32,7 +32,6 @@ function GanttRowInner({
   dateRange,
   pxPerDay,
   isSelected,
-  isCritical,
   hasChildren,
   onSelect,
 }: GanttRowProps) {
@@ -72,9 +71,7 @@ function GanttRowInner({
             // Previously both scale-125 class AND inline scale(1.25) were
             // applied simultaneously, compounding to 1.5625×.
             transform: "rotate(45deg)",
-            background: isCritical
-              ? "var(--gantt-critical, #e53e3e)"
-              : "var(--gantt-milestone, #ECC94B)",
+            background: "var(--gantt-milestone, #ECC94B)",
             borderRadius: 2,
             boxShadow: isSelected
               ? "0 0 0 3px rgba(45,189,182,0.4)"
@@ -113,9 +110,7 @@ function GanttRowInner({
         <div
           className="relative h-full w-full"
           style={{
-            background: isCritical
-              ? "var(--gantt-critical, #e53e3e)"
-              : "var(--gantt-summary, #2DBDB6)",
+            background: "var(--gantt-summary, #2DBDB6)",
             borderRadius: 1,
             boxShadow: isSelected
               ? "0 0 0 2px rgba(45,189,182,0.5)"
@@ -141,9 +136,9 @@ function GanttRowInner({
             left: 0,
             bottom: -4,
             width: 0, height: 0,
-            borderLeft: `5px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
+            borderLeft: "5px solid var(--gantt-summary, #2DBDB6)",
             borderRight: "5px solid transparent",
-            borderTop: `4px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
+            borderTop: "4px solid var(--gantt-summary, #2DBDB6)",
           }}
         />
         {/* Right ear */}
@@ -153,9 +148,9 @@ function GanttRowInner({
             right: 0,
             bottom: -4,
             width: 0, height: 0,
-            borderRight: `5px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
+            borderRight: "5px solid var(--gantt-summary, #2DBDB6)",
             borderLeft: "5px solid transparent",
-            borderTop: `4px solid ${isCritical ? "var(--gantt-critical, #e53e3e)" : "var(--gantt-summary, #2DBDB6)"}`,
+            borderTop: "4px solid var(--gantt-summary, #2DBDB6)",
           }}
         />
       </div>
@@ -180,9 +175,7 @@ function GanttRowInner({
       <div
         className="relative h-full w-full overflow-hidden"
         style={{
-          background: isCritical
-            ? "linear-gradient(180deg, var(--gantt-critical-hover, #FC8181) 0%, var(--gantt-critical, #F56565) 100%)"
-            : "linear-gradient(180deg, var(--gantt-bar-hover, #35D1C9) 0%, var(--gantt-bar, #2DBDB6) 100%)",
+          background: "linear-gradient(180deg, var(--gantt-bar-hover, #35D1C9) 0%, var(--gantt-bar, #2DBDB6) 100%)",
           borderRadius: 4,
           boxShadow: isSelected
             ? "0 0 0 2px rgba(45,189,182,0.6), 0 2px 8px rgba(0,0,0,0.15)"
@@ -195,9 +188,7 @@ function GanttRowInner({
             className="absolute left-0 top-0 h-full"
             style={{
               width: progressWidth,
-              background: isCritical
-                ? "rgba(0,0,0,0.15)"
-                : "rgba(0,0,0,0.12)",
+              background: "rgba(0,0,0,0.12)",
               borderRadius: "4px 0 0 4px",
             }}
           />

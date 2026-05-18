@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { ChevronDown, Diamond, Loader2, Search } from "lucide-react";
 import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
@@ -25,7 +25,8 @@ const FIRST_PAGE_ROWS = 32;
 const CONTINUATION_PAGE_ROWS = 34;
 // Minimum table column width used in print CSS (matches tableWidth lower bound)
 const PRINT_TABLE_WIDTH = 220;
-const EMBEDDED_REPORT_SHEET_WIDTH = 1560;
+const EMBEDDED_REPORT_SHEET_WIDTH = 1800;
+const PRINT_REPORT_SHEET_WIDTH = 1800;
 const REPORT_GRID_ID_WIDTH = 30;
 
 type SearchParamsRecord = Record<string, string | string[] | undefined>;
@@ -85,6 +86,59 @@ function parseTimescale(value: string | string[] | undefined): TimescaleLevel {
     return next;
   }
   return "week";
+}
+
+const WORKWEEK_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const WORKWEEK_LABELS: Record<(typeof WORKWEEK_KEYS)[number], string> = {
+  mon: "Mon",
+  tue: "Tue",
+  wed: "Wed",
+  thu: "Thu",
+  fri: "Fri",
+  sat: "Sat",
+  sun: "Sun",
+};
+
+function formatWorkingHoursSummary(calendar: Calendar | null) {
+  if (!calendar) return "";
+  const groups = new Map<string, string[]>();
+  for (const key of WORKWEEK_KEYS) {
+    const windows = calendar.workweek[key] ?? [];
+    if (windows.length === 0) continue;
+    const windowText = windows.map(([start, end]) => `${start}-${end}`).join(", ");
+    groups.set(windowText, [...(groups.get(windowText) ?? []), WORKWEEK_LABELS[key]]);
+  }
+  const daySummary = Array.from(groups.entries())
+    .map(([windows, days]) => `${compactDayLabels(days)} ${windows}`)
+    .join("; ");
+  const timezone = calendar.timezone ? ` ${calendar.timezone}` : "";
+  return `${calendar.name}: ${calendar.hours_per_day}h/day${timezone}${
+    daySummary ? ` - ${daySummary}` : " - no standard working days"
+  }`;
+}
+
+function compactDayLabels(days: string[]) {
+  const order = WORKWEEK_KEYS.map((key) => WORKWEEK_LABELS[key]);
+  const indexes = days
+    .map((day) => order.indexOf(day))
+    .filter((index) => index >= 0)
+    .sort((a, b) => a - b);
+  if (indexes.length <= 1) return days.join(", ");
+
+  const parts: string[] = [];
+  let start = indexes[0];
+  let prev = indexes[0];
+  for (const index of indexes.slice(1)) {
+    if (index === prev + 1) {
+      prev = index;
+      continue;
+    }
+    parts.push(start === prev ? order[start] : `${order[start]}-${order[prev]}`);
+    start = index;
+    prev = index;
+  }
+  parts.push(start === prev ? order[start] : `${order[start]}-${order[prev]}`);
+  return parts.join(", ");
 }
 
 function chunkTasks(
@@ -376,15 +430,13 @@ export function ScheduleReportView({
   const refreshToken = getStringParam(searchParams._ts);
   const bootstrapQuery = useScheduleBootstrap(projectId, scheduleId, refreshToken);
   const hydrated = useHydrated();
-  // Default to A3-landscape-width so the gantt fills the print page on first render
-  const [viewportWidth, setViewportWidth] = useState(1600);
-
   const theme = getStringParam(searchParams.theme) === "light" ? "light" : "dark";
   const embedded = parseBoolParam(searchParams.embed, false);
   const timescale = parseTimescale(searchParams.timescale);
   const scopeLabel = getStringParam(searchParams.scope_label) || "Current view";
   const detailPages = parseBoolParam(searchParams.detail_pages);
   const showCriticalPath = parseBoolParam(searchParams.show_critical_path);
+  const showWorkingHours = parseBoolParam(searchParams.show_working_hours);
   const previewPages = Math.max(
     0,
     Number.parseInt(getStringParam(searchParams.preview_pages) || "0", 10) || 0
@@ -393,16 +445,6 @@ export function ScheduleReportView({
   const autoPrint = parseBoolParam(searchParams.autoprint);
   const generatedAt = getStringParam(searchParams.generated_at);
   const generatedAtLabel = getStringParam(searchParams.generated_label) || generatedAt;
-
-  useEffect(() => {
-    if (!hydrated) return;
-    const update = () => {
-      setViewportWidth(window.innerWidth);
-    };
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, [hydrated]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -460,12 +502,14 @@ export function ScheduleReportView({
         : calendars.find((calendar) => calendar.is_default) ?? null,
     [calendars, calendarsById, schedule?.default_calendar_id]
   );
+  const workingHoursSummary = useMemo(
+    () => (showWorkingHours ? formatWorkingHoursSummary(defaultCalendar) : ""),
+    [defaultCalendar, showWorkingHours]
+  );
   const sheetWidth = useMemo(() => {
     if (embedded) return EMBEDDED_REPORT_SHEET_WIDTH;
-    const horizontalPadding = 40;
-    // Stable near-A3 landscape canvas without tying print output to the user's screen.
-    return Math.max(1200, Math.min(1600, viewportWidth - horizontalPadding));
-  }, [embedded, viewportWidth]);
+    return PRINT_REPORT_SHEET_WIDTH;
+  }, [embedded]);
   const tableWidth = useMemo(
     () => Math.max(220, Math.min(260, Math.round(sheetWidth * 0.15))),
     [sheetWidth]
@@ -666,6 +710,20 @@ export function ScheduleReportView({
                   <span style={{ opacity: 0.35, fontSize: 10 }}>•</span>
                   <span>Generated {generatedAtLabel}</span>
                 </div>
+                {workingHoursSummary ? (
+                  <div
+                    style={{
+                      marginTop: 6,
+                      maxWidth: 1040,
+                      color: "var(--text-secondary)",
+                      fontSize: 11,
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <span style={{ fontWeight: 700 }}>Working hours:</span>{" "}
+                    <span>{workingHoursSummary}</span>
+                  </div>
+                ) : null}
               </div>
               <div
                 style={{
@@ -949,7 +1007,7 @@ export function ScheduleReportView({
       <style jsx global>{`
         @page {
           size: A3 landscape;
-          margin: 5mm;
+          margin: 2mm;
         }
 
         @media screen {
@@ -990,7 +1048,7 @@ export function ScheduleReportView({
             width: 100% !important;
             min-height: 0 !important;
             margin: 0 !important;
-            padding: 6px !important;
+            padding: 2px !important;
             border-radius: 0 !important;
             box-shadow: none !important;
             border: 0 !important;
@@ -1026,6 +1084,7 @@ export function ScheduleReportView({
           /* ── Gantt grid: full-width gantt column + clean border ── */
           .schedule-report-grid {
             grid-template-columns: ${PRINT_TABLE_WIDTH}px 1fr !important;
+            width: 100% !important;
             border: 1px solid ${
               theme === "light" ? "#E2E8F0" : "#353539"
             } !important;

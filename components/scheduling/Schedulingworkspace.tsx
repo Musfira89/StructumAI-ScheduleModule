@@ -3033,15 +3033,29 @@ export function SchedulingWorkspace({
     [tasks, createTaskMutation, closeRowMenu]
   );
 
-  const setTaskMilestone = useCallback(
+  const makeMilestonePatch = useCallback(
+    (task: Task, nextMilestone: boolean): Partial<TaskUpdate> => {
+      if (nextMilestone) {
+        return { is_milestone: true, duration_minutes: 0 };
+      }
+      const oneWorkday = Math.max(60, Math.round(effectiveHoursPerDay * 60));
+      return {
+        is_milestone: false,
+        ...(task.duration_minutes <= 0 ? { duration_minutes: oneWorkday } : {}),
+      };
+    },
+    [effectiveHoursPerDay]
+  );
+
+  const toggleTaskMilestone = useCallback(
     (task: Task) => {
       updateTaskMutation.mutate({
         taskUid: task.task_uid,
-        patch: { is_milestone: true, duration_minutes: 0 },
+        patch: makeMilestonePatch(task, !task.is_milestone),
       });
       closeRowMenu();
     },
-    [updateTaskMutation, closeRowMenu]
+    [makeMilestonePatch, updateTaskMutation, closeRowMenu]
   );
 
   const toggleTaskInspection = useCallback(
@@ -3076,6 +3090,28 @@ export function SchedulingWorkspace({
       );
     },
     [updateTaskMutation]
+  );
+
+  const bulkSetMilestone = useCallback(
+    (uids: string[], nextMilestone: boolean) => {
+      if (uids.length === 0) return;
+      let touched = 0;
+      for (const uid of uids) {
+        const task = taskMap.get(uid);
+        if (!task) continue;
+        updateTaskMutation.mutate({
+          taskUid: uid,
+          patch: makeMilestonePatch(task, nextMilestone),
+        });
+        touched++;
+      }
+      if (touched > 0) {
+        toast.success(
+          `${nextMilestone ? "Set as milestone" : "Cleared milestone"} on ${touched} task${touched === 1 ? "" : "s"}`
+        );
+      }
+    },
+    [makeMilestonePatch, taskMap, updateTaskMutation]
   );
 
   const bulkIndent = useCallback(
@@ -3241,6 +3277,9 @@ export function SchedulingWorkspace({
   const virtualItems = virtualizer.getVirtualItems();
   const totalVirtualHeight = virtualizer.getTotalSize();
   const ganttCanvasWidth = Math.max(dateRange.totalWidth, ganttViewportWidth);
+  const selectedMilestoneActive =
+    selectedTaskUids.length > 0 &&
+    selectedTaskUids.every((uid) => Boolean(taskMap.get(uid)?.is_milestone));
   const sidePanelContent = calendarPanelOpen ? (
     <CalendarManagerPanel
       projectId={projectId}
@@ -3365,16 +3404,17 @@ export function SchedulingWorkspace({
                       <button
                         type="button"
                         onClick={() => {
-                          bulkSetFlag(
+                          bulkSetMilestone(
                             selectedTaskUids,
-                            { is_milestone: true, duration_minutes: 0 },
-                            "Set as Milestone"
+                            !selectedMilestoneActive
                           );
                           setBulkMenuOpen(false);
                         }}
                         className="scheduler-menu-item"
                       >
-                        ✦ Set as Milestone
+                        {selectedMilestoneActive
+                          ? "Clear Milestone"
+                          : "Set as Milestone"}
                       </button>
                       <button
                         type="button"
@@ -4639,6 +4679,10 @@ export function SchedulingWorkspace({
           isBulk
             ? targets.every((uid) => taskMap.get(uid)?.is_permit_inspection)
             : rowMenu.task.is_permit_inspection;
+        const milestoneActive =
+          isBulk
+            ? targets.every((uid) => taskMap.get(uid)?.is_milestone)
+            : rowMenu.task.is_milestone;
         return (
           <GridRowContextMenu
             x={rowMenu.x}
@@ -4646,6 +4690,7 @@ export function SchedulingWorkspace({
             task={rowMenu.task}
             bulkCount={isBulk ? targets.length : 0}
             inspectionActive={inspectionActive}
+            milestoneActive={milestoneActive}
             onIndent={() => {
               if (isBulk) bulkIndent(targets);
               else handleIndentOutdent(rowMenu.task.task_uid, true);
@@ -4664,14 +4709,10 @@ export function SchedulingWorkspace({
             }}
             onSetMilestone={() => {
               if (isBulk) {
-                bulkSetFlag(
-                  targets,
-                  { is_milestone: true, duration_minutes: 0 },
-                  "Set as Milestone"
-                );
+                bulkSetMilestone(targets, !milestoneActive);
                 closeRowMenu();
               } else {
-                setTaskMilestone(rowMenu.task);
+                toggleTaskMilestone(rowMenu.task);
               }
             }}
             onToggleInspection={() => {
@@ -5029,6 +5070,7 @@ function GridRowContextMenu({
   task,
   bulkCount = 0,
   inspectionActive = false,
+  milestoneActive = false,
   onIndent,
   onOutdent,
   onInsertAbove,
@@ -5046,6 +5088,7 @@ function GridRowContextMenu({
    *  reflect the batch size. */
   bulkCount?: number;
   inspectionActive?: boolean;
+  milestoneActive?: boolean;
   onIndent: () => void;
   onOutdent: () => void;
   onInsertAbove: () => void;
@@ -5130,9 +5173,11 @@ function GridRowContextMenu({
       />
       <button className={itemClass} onClick={onSetMilestone}>
         {bulkCount > 0
-          ? `✦ Set ${bulkCount} as Milestone`
-          : task.is_milestone
-          ? "✦ Milestone (active)"
+          ? milestoneActive
+            ? `Clear Milestone on ${bulkCount}`
+            : `Set ${bulkCount} as Milestone`
+          : milestoneActive
+          ? "Clear Milestone"
           : "Set as Milestone"}
       </button>
       <button

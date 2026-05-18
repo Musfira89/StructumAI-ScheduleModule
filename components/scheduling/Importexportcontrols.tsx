@@ -68,6 +68,7 @@ interface PdfPreviewState {
   generatedAt: string;
   modeLabel: string;
   themeLabel: "Light" | "Dark";
+  showWorkingHours: boolean;
 }
 
 async function extractExportErrorMessage(err: unknown): Promise<string> {
@@ -100,8 +101,8 @@ interface Props {
   selectedTaskUid?: string | null;
   /** All checkbox-checked rows (used for "Checked tasks" scope). */
   checkedTaskUids?: string[];
-  /** Whether the user has the Critical Path toggle on. The PDF only
-   * paints critical bars red when this is true — matching the screen. */
+  /** Whether the user has the Critical Path toggle on. The PDF uses this
+   * to highlight driving dependency lines/arrows, not task bar fills. */
   showCriticalPath?: boolean;
   timescale: TimescaleLevel;
   hoursPerDay: number;
@@ -173,6 +174,7 @@ export function ImportExportControls({
   const [pdfPreview, setPdfPreview] = useState<PdfPreviewState | null>(null);
   const [printingPreview, setPrintingPreview] = useState(false);
   const [pdfThemeMode, setPdfThemeMode] = useState<"light" | "dark">("dark");
+  const [pdfShowWorkingHours, setPdfShowWorkingHours] = useState(false);
   const pdfPreviewUrlRef = useRef<string | null>(null);
   const pdfPreviewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [pdfPreviewReady, setPdfPreviewReady] = useState(false);
@@ -301,6 +303,7 @@ export function ImportExportControls({
     params.set("scope", scope);
     params.set("scope_label", getScopeLabel(scope));
     params.set("show_critical_path", showCriticalPath ? "1" : "0");
+    params.set("show_working_hours", pdfShowWorkingHours ? "1" : "0");
     params.set("detail_pages", detailPages ? "1" : "0");
     params.set("generated_at", new Date().toISOString());
     params.set("generated_label", new Date().toLocaleString());
@@ -426,6 +429,7 @@ export function ImportExportControls({
           generatedAt: new Date().toISOString(),
           modeLabel,
           themeLabel: pdfThemeMode === "light" ? "Light" : "Dark",
+          showWorkingHours: pdfShowWorkingHours,
         });
         toast.dismiss("export-loading");
         toast.success("Printable report ready. Review it, then print or save as PDF.");
@@ -535,9 +539,14 @@ export function ImportExportControls({
 
   function downloadPdfPreview() {
     if (!pdfPreview) return;
-    void handlePrintPreview();
-    toast.message("Choose “Save as PDF” in the print dialog.", {
+    const url = new URL(pdfPreview.viewerUrl, window.location.origin);
+    url.searchParams.set("embed", "0");
+    url.searchParams.set("autoprint", "1");
+    url.searchParams.set("pdf_intent", "save");
+    window.open(url.toString(), "_blank", "noopener,noreferrer");
+    toast.message("Opening full report for PDF save. In Chrome or Edge, choose Destination: Save as PDF.", {
       id: "pdf-download",
+      duration: 7000,
     });
   }
 
@@ -639,6 +648,9 @@ export function ImportExportControls({
                 <span className="scheduler-chip">{pdfPreview.modeLabel}</span>
                 <span>Generated {new Date(pdfPreview.generatedAt).toLocaleString()}</span>
                 <span>Theme {pdfPreview.themeLabel}</span>
+                {pdfPreview.showWorkingHours ? (
+                  <span className="scheduler-chip">Working hours included</span>
+                ) : null}
               </div>
               <div className="min-h-0 flex-1 bg-white">
                 <iframe
@@ -951,6 +963,54 @@ export function ImportExportControls({
                       </div>
                     </div>
 
+                    <button
+                      type="button"
+                      onClick={() => setPdfShowWorkingHours((value) => !value)}
+                      className="flex w-full items-start gap-3 rounded-xl px-4 py-3 text-left transition-all"
+                      style={{
+                        background: pdfShowWorkingHours
+                          ? "rgba(45,189,182,0.12)"
+                          : "var(--bg-panel)",
+                        border: `1px solid ${
+                          pdfShowWorkingHours
+                            ? "rgba(45,189,182,0.35)"
+                            : "var(--border-default)"
+                        }`,
+                      }}
+                    >
+                      <span
+                        className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded"
+                        style={{
+                          background: pdfShowWorkingHours
+                            ? "var(--brand-teal)"
+                            : "transparent",
+                          border: `1px solid ${
+                            pdfShowWorkingHours
+                              ? "var(--brand-teal)"
+                              : "var(--border-strong)"
+                          }`,
+                          color: "#0A1A1A",
+                        }}
+                      >
+                        {pdfShowWorkingHours ? (
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        ) : null}
+                      </span>
+                      <span>
+                        <span
+                          className="block text-sm font-semibold"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          Display working hours
+                        </span>
+                        <span
+                          className="mt-1 block text-xs leading-5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          Adds the selected project calendar hours and work-week summary to the PDF report header.
+                        </span>
+                      </span>
+                    </button>
                   </div>
                 )}
 

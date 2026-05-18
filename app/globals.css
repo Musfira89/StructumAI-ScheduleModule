@@ -125,7 +125,7 @@
      --gantt-critical:        #F56565;
      --gantt-critical-hover:  #FC8181;
      --gantt-summary:         #2DBDB6;
-     --gantt-summary-opacity: 0.8;
+     --gantt-summary-opacity: 0.62;
      --gantt-milestone:       #ECC94B;
      --gantt-progress-fill:   #1A8A85;
      --gantt-dependency:      #6B8A8A;
@@ -135,7 +135,9 @@
     --gantt-bar-label-color: #FFFFFF;
     --gantt-outside-label-bg: rgba(15,23,42,0.72);
     --gantt-outside-label-border: rgba(255,255,255,0.12);
-    --gantt-summary-label-bg: rgba(15,23,42,0.72);
+    --gantt-summary-label-bg: rgba(45,189,182,0.18);
+    --gantt-summary-label-border: rgba(45,189,182,0.26);
+    --gantt-summary-label-text: #B7D7D6;
     --gantt-critical-label-bg: rgba(245,101,101,0.92);
    
      /* ── Inputs ── */
@@ -284,6 +286,8 @@
     --gantt-outside-label-bg: rgba(255,255,255,0.96);
     --gantt-outside-label-border: rgba(15,23,42,0.12);
     --gantt-summary-label-bg: rgba(45,189,182,0.18);
+    --gantt-summary-label-border: rgba(45,189,182,0.28);
+    --gantt-summary-label-text: #285E61;
     --gantt-critical-label-bg: rgba(220,38,38,0.18);
 
      /* ── Inputs ── */

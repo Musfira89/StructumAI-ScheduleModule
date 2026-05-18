@@ -461,9 +461,8 @@ function InteractiveGanttRowInner({
     const TICK_WIDTH = 2;
     const TICK_HEIGHT = 7;
     const sy = barTopOffset + barHeight - SUMMARY_BAR_HEIGHT;
-    const criticalColor = "#F56565";
     const normalColor = "#2DBDB6";
-    const solidColor = isCritical ? criticalColor : normalColor;
+    const solidColor = normalColor;
 
     return (
       <div
@@ -481,11 +480,9 @@ function InteractiveGanttRowInner({
           style={{ top: 0, left: 0, height: sy, maxWidth: barWidth + 150 }}
         >
           <LabelPill
-            background={
-              isCritical
-                ? "var(--gantt-critical-label-bg, rgba(245,101,101,0.92))"
-                : "var(--gantt-summary-label-bg, rgba(15,23,42,0.72))"
-            }
+            background="var(--gantt-summary-label-bg, rgba(15,23,42,0.72))"
+            borderColor="var(--gantt-summary-label-border, rgba(45,189,182,0.24))"
+            textColor="var(--gantt-summary-label-text, var(--text-secondary))"
           >
             {isInspection && <InspectionIcon />}
             <span className="truncate">{task.name}</span>
@@ -505,7 +502,10 @@ function InteractiveGanttRowInner({
                 height: SUMMARY_BAR_HEIGHT,
                 background: solidColor,
                 borderRadius: 1,
-                opacity: hovered || isSelected ? 1 : 0.9,
+                opacity:
+                  hovered || isSelected
+                    ? 0.95
+                    : "var(--gantt-summary-opacity, 0.9)",
                 boxShadow:
                   isSelected && idx === 0
                     ? `0 0 0 2px rgba(45,189,182,0.35)`
@@ -556,7 +556,10 @@ function InteractiveGanttRowInner({
             height: TICK_HEIGHT,
             background: solidColor,
             borderRadius: "2px 2px 0 0",
-            opacity: hovered || isSelected ? 1 : 0.85,
+            opacity:
+              hovered || isSelected
+                ? 0.95
+                : "var(--gantt-summary-opacity, 0.85)",
           }}
         />
 
@@ -570,7 +573,10 @@ function InteractiveGanttRowInner({
             height: TICK_HEIGHT,
             background: solidColor,
             borderRadius: "2px 2px 0 0",
-            opacity: hovered || isSelected ? 1 : 0.85,
+            opacity:
+              hovered || isSelected
+                ? 0.95
+                : "var(--gantt-summary-opacity, 0.85)",
           }}
         />
       </div>
@@ -585,13 +591,9 @@ function InteractiveGanttRowInner({
   // critical path so users can still distinguish them at a glance.
   const barColor = isInspection
     ? "var(--gantt-inspection, #F59E0B)"
-    : isCritical
-    ? "var(--gantt-critical, #F56565)"
     : "var(--gantt-bar, var(--brand-teal, #2DBDB6))";
   const barHoverColor = isInspection
     ? "var(--gantt-inspection-hover, #FBBF24)"
-    : isCritical
-    ? "var(--gantt-critical-hover, #FC8181)"
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
   const labelText = task.name;

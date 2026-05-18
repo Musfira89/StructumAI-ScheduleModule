@@ -80,6 +80,15 @@ export const GRID_COLUMNS: ColumnDef[] = [
     editor: "text",
   },
   {
+    field: "predecessors",
+    label: "Predecessors",
+    width: 176,
+    minWidth: 120,
+    align: "left",
+    editable: true,
+    editor: "predecessors",
+  },
+  {
     field: "duration",
     label: "Duration",
     width: 96,
@@ -105,15 +114,6 @@ export const GRID_COLUMNS: ColumnDef[] = [
     align: "left",
     editable: true,
     editor: "date",
-  },
-  {
-    field: "predecessors",
-    label: "Predecessors",
-    width: 176,
-    minWidth: 120,
-    align: "left",
-    editable: true,
-    editor: "predecessors",
   },
   {
     field: "successors",
