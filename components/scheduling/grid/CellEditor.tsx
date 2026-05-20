@@ -12,6 +12,14 @@ interface CellEditorProps {
   onCancel: () => void;
   align?: "left" | "right" | "center";
   hoursPerDay?: number;
+  /**
+   * Excel-style type-to-edit: when the editor opens because the user
+   * pressed a printable key on a selected cell, `seedKey` carries that
+   * character. The editor starts with ONLY that character (existing
+   * content is discarded) and places the cursor at the end so the next
+   * keystroke appends instead of replacing.
+   */
+  seedKey?: string | null;
 }
 
 export function CellEditor({
@@ -21,16 +29,25 @@ export function CellEditor({
   onCancel,
   align = "left",
   hoursPerDay = 8,
+  seedKey = null,
 }: CellEditorProps) {
-  const [value, setValue] = useState(initialValue);
+  const [value, setValue] = useState(seedKey ?? initialValue);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const committedRef = useRef(false);
 
   useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, []);
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    if (seedKey) {
+      // Cursor at end so the user keeps typing after the seed char.
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    } else {
+      input.select();
+    }
+  }, [seedKey]);
 
   const validate = (v: string): string | null => {
     const trimmed = v.trim();

@@ -186,3 +186,13 @@ export function getTaskStatus(task: Task) {
   if (Number(task.percent_complete) > 0 || task.actual_start) return "In Progress";
   return "Not Started";
 }
+
+/** Display name with "(Inspection)" appended when the task is a permit
+ *  inspection. Display-only — does not modify the stored name. Skips the
+ *  suffix when the user has already typed it. */
+export function displayTaskName(task: Pick<Task, "name" | "is_permit_inspection">): string {
+  const name = task.name ?? "";
+  if (!task.is_permit_inspection) return name;
+  if (/\(inspection\)\s*$/i.test(name)) return name;
+  return name ? `${name} (Inspection)` : "(Inspection)";
+}

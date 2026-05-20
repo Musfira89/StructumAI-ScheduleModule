@@ -12,6 +12,7 @@ import {
   formatLagSuffix,
   formatPredecessorsForTask,
   computeWbs,
+  displayTaskName,
 } from "@/lib/grid-helpers";
 import { getProgressStatus, progressPercent } from "@/lib/progress-status";
 
@@ -25,6 +26,11 @@ interface GridRowProps {
   hasChildren: boolean;
   isExpanded: boolean;
   editingField: ColumnField | null;
+  /** Excel-style type-to-edit seed character. When the cell editor
+   *  was opened by the user pressing a printable key, this carries that
+   *  character so the editor starts with the typed value instead of the
+   *  cell's existing content. */
+  editingSeedKey?: string | null;
   /** Excel-style cell-level focus. When non-null, the cell at that
    *  column gets a teal outline so the user can see which cell is
    *  about to be edited by Enter / F2. Pass `null` to disable
@@ -57,6 +63,7 @@ function GridRowInner({
   hasChildren,
   isExpanded,
   editingField,
+  editingSeedKey = null,
   focusedField = null,
   columnWidths,
   columns = GRID_COLUMNS,
@@ -342,6 +349,7 @@ function GridRowInner({
             {isEditing && col.editable && col.editor ? (
               <CellEditor
                 initialValue={rawValue}
+                seedKey={editingSeedKey}
                 editor={col.editor}
                 align={col.align}
                 hoursPerDay={hoursPerDay}
@@ -403,9 +411,11 @@ function GridRowInner({
                 <span
                   className="min-w-0 truncate"
                   style={{ color, fontWeight, fontSize: 13 }}
-                  title={rawValue || undefined}
+                  title={displayTaskName(task) || undefined}
                 >
-                  {rawValue || (
+                  {rawValue ? (
+                    displayTaskName(task)
+                  ) : (
                     <span style={{ fontStyle: "italic", color: "var(--text-disabled)" }}>
                       (untitled)
                     </span>
@@ -458,6 +468,7 @@ export const GridRow = memo(GridRowInner, (prev, next) => {
     prev.isChecked === next.isChecked &&
     prev.isExpanded === next.isExpanded &&
     prev.editingField === next.editingField &&
+    prev.editingSeedKey === next.editingSeedKey &&
     prev.focusedField === next.focusedField &&
     prev.hasChildren === next.hasChildren &&
     prev.columnWidths === next.columnWidths &&

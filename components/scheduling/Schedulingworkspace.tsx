@@ -1508,9 +1508,13 @@ export function SchedulingWorkspace({
   );
 
   // ── Editing state ──────────────────────────────────────────
+  // `seedKey` carries the printable character that opened the editor
+  // when the user used Excel-style type-to-edit. Null = normal F2/Enter
+  // edit that keeps the existing cell value.
   const [editing, setEditing] = useState<{
     taskUid: string;
     field: ColumnField;
+    seedKey?: string | null;
   } | null>(null);
 
   // ── Focused cell (Excel-style spreadsheet navigation) ────
@@ -2011,9 +2015,22 @@ export function SchedulingWorkspace({
       // Snapshot for undo
       const task = taskMap.get(taskUid);
 
+      // Excel-style: after Enter commits the cell, move selection to the
+      // row below and keep the same focused column. Lets the user blast
+      // through a column of cells: type → Enter → type → Enter → ...
+      const finishEdit = () => {
+        setEditing(null);
+        const idx = rowIndexMap.get(taskUid) ?? -1;
+        const next = flatRows[idx + 1];
+        if (next) {
+          selectedTaskUidRef.current = next.task.task_uid;
+          selectTaskNow(next.task.task_uid);
+        }
+      };
+
       switch (field) {
         case "name":
-          setEditing(null);
+          finishEdit();
           if (task) {
             pushUndo({
               type: "edit",
@@ -2030,7 +2047,7 @@ export function SchedulingWorkspace({
         case "duration": {
           const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
-          setEditing(null);
+          finishEdit();
           if (task) {
             pushUndo({
               type: "edit",
@@ -2048,7 +2065,7 @@ export function SchedulingWorkspace({
         case "start": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
-          setEditing(null);
+          finishEdit();
           if (task) {
             pushUndo({
               type: "edit",
@@ -2076,7 +2093,7 @@ export function SchedulingWorkspace({
         case "finish": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
-          setEditing(null);
+          finishEdit();
           if (date) {
             toast.warning("Finish constraint applied", {
               description:
@@ -2096,7 +2113,7 @@ export function SchedulingWorkspace({
         case "deadline": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { deadline: date ? date.toISOString() : null },
@@ -2106,7 +2123,7 @@ export function SchedulingWorkspace({
         case "actual_start": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { actual_start: date ? date.toISOString() : null },
@@ -2116,7 +2133,7 @@ export function SchedulingWorkspace({
         case "actual_finish": {
           const { date, error } = parseGridDate(rawValue);
           if (error) return;
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { actual_finish: date ? date.toISOString() : null },
@@ -2126,7 +2143,7 @@ export function SchedulingWorkspace({
         case "remaining_duration": {
           const { minutes, error } = parseDuration(rawValue, effectiveHoursPerDay);
           if (error || minutes === null) return;
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { remaining_minutes: minutes },
@@ -2168,14 +2185,14 @@ export function SchedulingWorkspace({
             });
             return;
           }
-          setEditing(null);
+          finishEdit();
           updatePredsMutation.mutate({ taskUid, predecessors: rawValue });
           break;
         }
         case "percent_complete": {
           const n = Number(rawValue.replace("%", ""));
           if (isNaN(n)) return;
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { percent_complete: Math.max(0, Math.min(100, n)) },
@@ -2189,7 +2206,7 @@ export function SchedulingWorkspace({
         case "level_floor":
         case "work_package":
         case "responsible_company":
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { [field]: rawValue.trim() || null } as TaskUpdate,
@@ -2198,7 +2215,7 @@ export function SchedulingWorkspace({
         case "is_long_lead":
         case "is_permit_inspection":
         case "weekend_work_override":
-          setEditing(null);
+          finishEdit();
           updateTaskMutation.mutate({
             taskUid,
             patch: { [field]: parseBooleanEdit(rawValue) } as TaskUpdate,
@@ -2214,7 +2231,17 @@ export function SchedulingWorkspace({
           break;
       }
     },
-    [updateTaskMutation, updatePredsMutation, effectiveHoursPerDay, taskMap, tasks, pushUndo]
+    [
+      updateTaskMutation,
+      updatePredsMutation,
+      effectiveHoursPerDay,
+      taskMap,
+      tasks,
+      pushUndo,
+      flatRows,
+      rowIndexMap,
+      selectTaskNow,
+    ]
   );
 
   // ── Gantt date range ───────────────────────────────────────
@@ -2929,6 +2956,28 @@ export function SchedulingWorkspace({
       } else if (e.key === "Escape") {
         selectTaskNow(null);
         closeSidePanels();
+      } else if (
+        // ── Excel-style type-to-edit ────────────────────────────────
+        // Any single printable key (a-z, 0-9, punctuation, etc.) without
+        // a modifier opens the editor on the focused cell, seeded with
+        // that character. Skips boolean cells and read-only columns so
+        // a stray 'y' doesn't flip flags unexpectedly.
+        activeTaskUid &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        const field = focusedFieldRef.current;
+        const col = visibleColumns.find((c) => c.field === field);
+        if (col?.editable && col.editor && col.editor !== "boolean") {
+          e.preventDefault();
+          setEditing({
+            taskUid: activeTaskUid,
+            field,
+            seedKey: e.key,
+          });
+        }
       }
     };
     window.addEventListener("keydown", handleKey);
@@ -3117,17 +3166,33 @@ export function SchedulingWorkspace({
   const bulkIndent = useCallback(
     (uids: string[]) => {
       if (uids.length === 0) return;
-      // Sort by current sort_order so children indent into siblings that
-      // still exist after each preceding mutation has been queued.
+      const selectedSet = new Set(uids);
+      // Closure captures the pre-mutation `tasks` array. For each selected
+      // task, the new parent must be the nearest previous sibling that is
+      // NOT itself selected — otherwise consecutive siblings cascade into
+      // each other (1 → 1.1 → 1.1.1 → ...) instead of all flattening
+      // under the same previous unselected sibling (1.1, 1.2, 1.3, ...).
       const ordered = uids
         .map((uid) => taskMap.get(uid))
         .filter((t): t is Task => Boolean(t))
         .sort((a, b) => a.sort_order - b.sort_order);
       for (const t of ordered) {
-        handleIndentOutdent(t.task_uid, true);
+        const siblings = tasks
+          .filter((s) => s.parent_id === t.parent_id && !s.archived_at)
+          .sort((a, b) => a.sort_order - b.sort_order);
+        const idx = siblings.findIndex((s) => s.task_uid === t.task_uid);
+        let parentIdx = idx - 1;
+        while (parentIdx >= 0 && selectedSet.has(siblings[parentIdx].task_uid)) {
+          parentIdx--;
+        }
+        if (parentIdx < 0) continue; // no eligible previous sibling
+        updateTaskMutation.mutate({
+          taskUid: t.task_uid,
+          patch: { parent_id: siblings[parentIdx].task_uid },
+        });
       }
     },
-    [taskMap, handleIndentOutdent]
+    [taskMap, tasks, updateTaskMutation]
   );
 
   const bulkOutdent = useCallback(
@@ -4200,6 +4265,11 @@ export function SchedulingWorkspace({
                       editingField={
                         editing?.taskUid === row.task.task_uid
                           ? editing.field
+                          : null
+                      }
+                      editingSeedKey={
+                        editing?.taskUid === row.task.task_uid
+                          ? editing.seedKey ?? null
                           : null
                       }
                       // Only the SELECTED row shows a focused-cell ring;

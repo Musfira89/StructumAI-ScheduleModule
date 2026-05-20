@@ -16,7 +16,7 @@ import { memo, useCallback, useState, type ReactNode } from "react";
 import { Check, Search } from "lucide-react";
 import type { Task } from "@/types";
 import { dateToX, type GanttDateRange } from "@/lib/gantt/timescale";
-import { formatDuration, formatGridDate } from "@/lib/grid-helpers";
+import { displayTaskName, formatDuration, formatGridDate } from "@/lib/grid-helpers";
 import {
   isWorkingDay,
   type CalendarData,
@@ -325,8 +325,31 @@ function InteractiveGanttRowInner({
   const startDate = task.start_at ? new Date(task.start_at) : new Date(task.finish_at!);
   const finishDate = task.finish_at ? new Date(task.finish_at) : startDate;
 
-  let barLeft = dateToX(startDate, dateRange.refStart, pxPerDay);
-  let barWidth = Math.max(dateToX(finishDate, dateRange.refStart, pxPerDay) - barLeft, 2);
+  // Snap the visible bar to whole calendar-day columns.
+  //
+  // The grid formats dates with `getUTCDate()`, so the visual must also
+  // align to UTC day boundaries — otherwise a task whose grid row reads
+  // "4/23 → 4/24" can end up with a bar that visually starts on 4/22
+  // (local) or extends into 4/25 (snap + 1).
+  //
+  // Width = `Math.ceil((finish - start) / 1 day) × pxPerDay`, with a
+  // minimum of 1 day. This works regardless of whether `finish_at` is
+  // stored as the work-end timestamp (17:00) or the next-workday start
+  // (08:00 next day): both round up to the same whole-day count, and a
+  // 1-day task always renders exactly one column wide.
+  const MS_PER_DAY = 24 * 60 * 60 * 1000;
+  const startDay = new Date(
+    Date.UTC(
+      startDate.getUTCFullYear(),
+      startDate.getUTCMonth(),
+      startDate.getUTCDate()
+    )
+  );
+  const rawDayFraction = (finishDate.getTime() - startDate.getTime()) / MS_PER_DAY;
+  const visualDays = Math.max(1, Math.ceil(rawDayFraction));
+
+  let barLeft = dateToX(startDay, dateRange.refStart, pxPerDay);
+  let barWidth = Math.max(visualDays * pxPerDay, 2);
   // For move-mode drag we keep barLeft at its original value and apply
   // the offset via CSS transform instead. transform is GPU-composited —
   // it skips layout, so the bar tracks the cursor with zero lag.
@@ -352,7 +375,7 @@ function InteractiveGanttRowInner({
   const isInspection = task.is_permit_inspection;
 
   const tooltip = [
-    task.name,
+    displayTaskName(task),
     `${formatGridDate(task.start_at)} → ${formatGridDate(task.finish_at)}`,
     `Duration: ${formatDuration(task.duration_minutes, 8)}`,
     pctComplete > 0 ? `Complete: ${Math.round(pctComplete)}%` : null,
@@ -423,7 +446,7 @@ function InteractiveGanttRowInner({
             textColor="rgba(120,53,15,0.95)"
           >
             {isInspection && <InspectionIcon />}
-            <span className="truncate">{task.name}</span>
+            <span className="truncate">{displayTaskName(task)}</span>
           </LabelPill>
         </div>
         {/* Connector handles */}
@@ -485,7 +508,7 @@ function InteractiveGanttRowInner({
             textColor="var(--gantt-summary-label-text, var(--text-secondary))"
           >
             {isInspection && <InspectionIcon />}
-            <span className="truncate">{task.name}</span>
+            <span className="truncate">{displayTaskName(task)}</span>
           </LabelPill>
         </div>
 
@@ -596,7 +619,7 @@ function InteractiveGanttRowInner({
     ? "var(--gantt-inspection-hover, #FBBF24)"
     : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
-  const labelText = task.name;
+  const labelText = displayTaskName(task);
 
   // Determine the fill color (resolved once, used across segments)
   const fillColor = hovered && !isDragging ? barHoverColor : barColor;
