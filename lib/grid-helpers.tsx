@@ -99,11 +99,24 @@ export function formatDuration(minutes: number | null | undefined, hoursPerDay =
   const dayMinutes = hoursPerDay * 60;
   // Days are the primary unit. We deliberately do NOT auto-promote
   // multiples of 5 days to weeks — typing "10d" should display as "10d",
-  // not "2w". Sub-day values fall through to hours / minutes. Users who
-  // *want* weeks can still type "2w" and the parser will accept it.
+  // not "2w". Users who *want* weeks can still type "2w" and the parser
+  // will accept it.
   if (abs % dayMinutes === 0) return `${sign}${abs / dayMinutes}d`;
-  if (abs % 60 === 0) return `${sign}${abs / 60}h`;
-  return `${sign}${abs}m`;
+  // Sub-day values: prefer hours, then minutes.
+  if (abs < dayMinutes) {
+    if (abs % 60 === 0) return `${sign}${abs / 60}h`;
+    return `${sign}${abs}m`;
+  }
+  // POLISH: ≥ 1 day but not a whole-day multiple — show as decimal days
+  // ("10.6d") rather than hours ("85h"). Parent / summary rollups are
+  // almost never round days, and hour totals like "85h" or "207h" are
+  // hard to relate to a project timeline. The duration parser already
+  // accepts "10.6d" so this round-trips cleanly.
+  const days = abs / dayMinutes;
+  const rounded = Math.round(days * 10) / 10;
+  return Number.isInteger(rounded)
+    ? `${sign}${rounded}d`
+    : `${sign}${rounded.toFixed(1)}d`;
 }
 
 export function formatFloat(minutes: number | null | undefined, hoursPerDay = 8) {

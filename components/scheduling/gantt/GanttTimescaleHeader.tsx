@@ -9,7 +9,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { useMemo } from "react";
-import type { Calendar, TimescaleLevel } from "@/types";
+import type { Calendar, TimescaleLevel, TimeWindow, WorkWeek } from "@/types";
 import {
   ZOOM_CONFIGS,
   TIMESCALE_HEADER_HEIGHT,
@@ -17,6 +17,48 @@ import {
   generateMinorTicks,
   type GanttDateRange,
 } from "@/lib/gantt/timescale";
+
+// FEATURE: compute the working hours for a specific date from a calendar.
+// Returns 0 for non-working days (so the stamp is suppressed); otherwise
+// sums the minutes across every working window for that date. We do this
+// locally so the header stays pure of any scheduling-engine import.
+function workingHoursForDate(
+  date: Date,
+  calendar: Pick<Calendar, "workweek" | "holidays" | "exceptions" | "allow_weekend_work"> | null | undefined
+): number {
+  if (!calendar) return 0;
+  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+  // Exceptions override everything.
+  const exception = calendar.exceptions?.find((e) => e.date === iso);
+  if (exception) {
+    if (!exception.is_working) return 0;
+    return sumWindowsMinutes(exception.windows) / 60;
+  }
+  if (calendar.holidays?.some((h) => h.date === iso)) return 0;
+
+  const dayKey = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][date.getDay()] as keyof WorkWeek;
+  const windows = calendar.workweek?.[dayKey] ?? [];
+  if (windows.length > 0) return sumWindowsMinutes(windows) / 60;
+
+  // Legacy weekend fallback
+  const dow = date.getDay();
+  const hasExplicitWeekend =
+    (calendar.workweek?.sat?.length ?? 0) > 0 ||
+    (calendar.workweek?.sun?.length ?? 0) > 0;
+  if ((dow === 0 || dow === 6) && calendar.allow_weekend_work && !hasExplicitWeekend) {
+    return sumWindowsMinutes(calendar.workweek?.mon ?? []) / 60;
+  }
+  return 0;
+}
+
+function sumWindowsMinutes(windows: TimeWindow[]): number {
+  return windows.reduce((acc, [start, end]) => {
+    const [sh, sm] = start.split(":").map(Number);
+    const [eh, em] = end.split(":").map(Number);
+    return acc + (eh * 60 + em) - (sh * 60 + sm);
+  }, 0);
+}
 
 interface GanttTimescaleHeaderProps {
   dateRange: GanttDateRange;
@@ -154,50 +196,108 @@ export function GanttTimescaleHeader({
           const visibleDayName = isSaturdayOrSunday
             ? dayName.toUpperCase()
             : dayName;
+          // FEATURE: pre-compute the day's working hours for the stamp
+          // overlay rendered below.
+          const dayHours =
+            isDayTick && !tick.isWeekend && tick.width >= 22
+              ? workingHoursForDate(tick.date, calendar)
+              : 0;
+          const hoursLabel =
+            dayHours > 0
+              ? Number.isInteger(dayHours)
+                ? `${dayHours}h`
+                : `${dayHours.toFixed(1)}h`
+              : null;
+
           return (
           <div
             key={`minor-${i}`}
-            className="absolute flex items-center justify-center"
+            className="absolute flex flex-col items-center justify-start"
             style={{
               left: tick.x,
               width: tick.width,
               height: config.headerMinorHeight,
+              position: "absolute",
+              paddingTop: 3,
+              paddingBottom: 3,
               background: tick.isWeekend
                 ? "var(--color-nonworking)"
                 : "var(--bg-grid)",
               borderRight: "1px solid var(--grid-border-subtle)",
             }}
+            title={hoursLabel ? `${hoursLabel} working hours` : undefined}
           >
             {isDayTick ? (
-              <span
-                className="flex flex-col items-center leading-none"
-                style={{
-                  color: tick.isWeekend
-                    ? "var(--text-disabled)"
-                    : "var(--text-secondary)",
-                }}
-              >
+              // Compact day-cell layout. Day name + day number stay
+              // small (matching the original tight design) but the
+              // taller 36px row now gives the work-hour pill its own
+              // dedicated bottom band so nothing overlaps.
+              <>
                 {showDenseLabel && showDayName ? (
-                  <span style={{ fontSize: 8, fontWeight: 600, opacity: 0.7 }}>
+                  <span
+                    style={{
+                      fontSize: 8,
+                      fontWeight: 600,
+                      lineHeight: 1,
+                      opacity: 0.7,
+                      color: tick.isWeekend
+                        ? "var(--text-disabled)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
                     {visibleDayName}
                   </span>
-                ) : null}
+                ) : (
+                  // Keep vertical rhythm even when day-name is hidden.
+                  <span style={{ height: 8 }} aria-hidden />
+                )}
                 <span
                   style={{
                     fontSize: compactDayLabels && tick.width < 18 ? 8 : 10,
                     fontWeight: 500,
+                    lineHeight: 1.1,
+                    marginTop: 1,
+                    color: tick.isWeekend
+                      ? "var(--text-disabled)"
+                      : "var(--text-secondary)",
                     opacity: showDenseLabel ? 1 : 0,
                   }}
                 >
                   {dayNumber}
                 </span>
-              </span>
+                {/* Work-hour pill sits in its own bottom zone of the
+                    cell. `marginTop: auto` pushes it to the bottom of
+                    the flex column. */}
+                {hoursLabel ? (
+                  <span
+                    aria-hidden
+                    style={{
+                      marginTop: "auto",
+                      fontSize: 8,
+                      fontWeight: 700,
+                      letterSpacing: "0.02em",
+                      padding: "1px 4px",
+                      borderRadius: 3,
+                      background: "rgba(45,189,182,0.14)",
+                      color: "var(--brand-teal, #2DBDB6)",
+                      border: "1px solid rgba(45,189,182,0.25)",
+                      lineHeight: 1,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {hoursLabel}
+                  </span>
+                ) : null}
+              </>
             ) : (
               <span
-                className="truncate px-0.5"
+                className="truncate px-1"
                 style={{
                   fontSize: 10,
                   fontWeight: 500,
+                  lineHeight: 1.2,
+                  marginTop: "auto",
+                  marginBottom: "auto",
                   color: tick.isWeekend
                     ? "var(--text-disabled)"
                     : "var(--text-secondary)",

@@ -18,6 +18,12 @@ export interface ZoomConfig {
   headerMinorHeight: number;
 }
 
+// POLISH: bumped header heights so the day-cell content (day name +
+// day number + transparent work-hours pill) has room to breathe.
+// Previously the minor row was 28px and the pill rendered on top of
+// the day number; now the minor row is 36px so all three layers read
+// cleanly. All zoom levels use the same 24/36 split so the timescale
+// header is a consistent height regardless of zoom.
 export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
   day: {
     pxPerDay: 38,
@@ -25,7 +31,7 @@ export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
     minorUnit: "day",
     minorLabelFormat: "dayNum",
     headerMajorHeight: 24,
-    headerMinorHeight: 28,
+    headerMinorHeight: 36,
   },
   week: {
     pxPerDay: 17,
@@ -33,7 +39,7 @@ export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
     minorUnit: "week",
     minorLabelFormat: "weekNum",
     headerMajorHeight: 24,
-    headerMinorHeight: 24,
+    headerMinorHeight: 36,
   },
   month: {
     pxPerDay: 4,
@@ -41,7 +47,7 @@ export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
     minorUnit: "month",
     minorLabelFormat: "monthShort",
     headerMajorHeight: 24,
-    headerMinorHeight: 24,
+    headerMinorHeight: 36,
   },
   quarter: {
     pxPerDay: 1.5,
@@ -49,11 +55,11 @@ export const ZOOM_CONFIGS: Record<TimescaleLevel, ZoomConfig> = {
     minorUnit: "month",
     minorLabelFormat: "monthShort",
     headerMajorHeight: 24,
-    headerMinorHeight: 24,
+    headerMinorHeight: 36,
   },
 };
 
-export const TIMESCALE_HEADER_HEIGHT = 48; // major + minor
+export const TIMESCALE_HEADER_HEIGHT = 60; // major (24) + minor (36)
 
 // ── Date-pixel conversion ─────────────────────────────────────
 
@@ -139,8 +145,12 @@ export function computeDateRange(
   }
 
   if (pxPerDay >= 30) {
-    // Day view — tight padding, tasks should fill the viewport
-    leadInDays = 0;
+    // Day view — show ~3 days of context BEFORE the first task so the
+    // very first bar isn't flush against the left edge of the Gantt
+    // (per client feedback — the lead-in gives a sense of "what came
+    // before"). Trailing buffer left at 3 days so the chart doesn't
+    // run off the right edge either.
+    leadInDays = 3;
     trailingDays = 3;
     minRangeDays = 10;
   } else if (pxPerDay >= 12) {

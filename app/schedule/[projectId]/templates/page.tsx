@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CalendarDays,
+  ChevronDown,
+  ChevronUp,
   Eye,
   FileText,
   FolderKanban,
@@ -15,6 +17,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+
+// FEATURE: cap visible templates until the user clicks "Show more" so
+// the page stays tidy when a project accumulates a lot of templates.
+const TEMPLATES_INITIAL_VISIBLE = 8;
 import { useTemplates, useDeleteTemplate, useApplyTemplate } from "@/hooks/useTemplates";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import type { ScheduleTemplate, TemplateBlueprintTask } from "@/types";
@@ -120,6 +126,18 @@ export default function TemplatesManagementPage({ params }: PageProps) {
   const templates = mounted ? templatesQuery.data ?? [] : [];
   const showLoading = !mounted || templatesQuery.isLoading;
 
+  // ── Show more / show less ────────────────────────────────────
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    setShowAll(false);
+  }, [projectId]);
+  const hasOverflow = templates.length > TEMPLATES_INITIAL_VISIBLE;
+  const visibleTemplates =
+    showAll || !hasOverflow
+      ? templates
+      : templates.slice(0, TEMPLATES_INITIAL_VISIBLE);
+  const hiddenCount = templates.length - visibleTemplates.length;
+
   async function executeDelete() {
     if (!confirmDelete) return;
     await deleteTemplateMutation.mutateAsync(confirmDelete.id);
@@ -220,31 +238,71 @@ export default function TemplatesManagementPage({ params }: PageProps) {
             </p>
           </div>
         ) : (
-          <div
-            className="grid gap-4"
-            style={{
-              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
-            }}
-          >
-            {templates.map((tpl) => (
-              <TemplateCard
-                key={tpl.id}
-                template={tpl}
-                onPreview={() => setPreviewModal(tpl)}
-                onUse={() => {
-                  setApplyName(tpl.name);
-                  setApplyDate(todayIsoDate());
-                  setApplyDialog({ template: tpl });
-                }}
-                onDelete={
-                  !tpl.is_builtin
-                    ? () => setConfirmDelete({ id: tpl.id, name: tpl.name })
-                    : undefined
-                }
-                isDeleting={deleteTemplateMutation.isPending && confirmDelete?.id === tpl.id}
-              />
-            ))}
-          </div>
+          <>
+            <div
+              className="grid gap-4"
+              style={{
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+              }}
+            >
+              {visibleTemplates.map((tpl) => (
+                <TemplateCard
+                  key={tpl.id}
+                  template={tpl}
+                  onPreview={() => setPreviewModal(tpl)}
+                  onUse={() => {
+                    setApplyName(tpl.name);
+                    setApplyDate(todayIsoDate());
+                    setApplyDialog({ template: tpl });
+                  }}
+                  onDelete={
+                    !tpl.is_builtin
+                      ? () => setConfirmDelete({ id: tpl.id, name: tpl.name })
+                      : undefined
+                  }
+                  isDeleting={deleteTemplateMutation.isPending && confirmDelete?.id === tpl.id}
+                />
+              ))}
+            </div>
+
+            {/* FEATURE: Show more / Show less toggle. Mirrors the
+                schedule-list page so both pages feel consistent. */}
+            {hasOverflow && (
+              <div className="mt-5 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="flex items-center gap-2 rounded-lg px-4 h-9 text-sm font-semibold transition-all"
+                  style={{
+                    background: "var(--bg-panel)",
+                    color: "var(--brand-teal)",
+                    border: "1px solid rgba(45,189,182,0.30)",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "rgba(45,189,182,0.08)";
+                    e.currentTarget.style.borderColor = "var(--brand-teal)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "var(--bg-panel)";
+                    e.currentTarget.style.borderColor = "rgba(45,189,182,0.30)";
+                  }}
+                  aria-expanded={showAll}
+                >
+                  {showAll ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Show less
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Show {hiddenCount} more
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </main>
 

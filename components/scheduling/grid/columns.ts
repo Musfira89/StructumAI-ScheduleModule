@@ -340,5 +340,8 @@ export const GRID_COLUMNS: ColumnDef[] = [
 ];
 
 export const ROW_HEIGHT = 32;
-export const HEADER_HEIGHT = 48;
+// Must match TIMESCALE_HEADER_HEIGHT in lib/gantt/timescale.ts — the
+// grid header (column titles in the left pane) and the Gantt header
+// (timescale on the right pane) sit on the same horizontal line.
+export const HEADER_HEIGHT = 60;
 export const INDENT_PX = 16;

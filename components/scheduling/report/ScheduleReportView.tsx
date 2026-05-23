@@ -4,7 +4,7 @@ import { useEffect, useMemo } from "react";
 import { ChevronDown, Diamond, Loader2, Search } from "lucide-react";
 import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
-import { formatGridDate } from "@/lib/grid-helpers";
+import { displayTaskName, formatGridDate } from "@/lib/grid-helpers";
 import {
   computeDateRange,
   generateNonWorkingColumns,
@@ -413,9 +413,12 @@ function ReportTableRow({
             whiteSpace: "nowrap",
             color: textColor,
           }}
-          title={task.name}
+          title={displayTaskName(task)}
         >
-          {task.name}
+          {/* FEATURE: append "(Inspection)" suffix for permit-inspection
+              tasks via the shared displayTaskName helper so the report
+              and the live grid stay in sync. */}
+          {displayTaskName(task)}
         </span>
       </div>
     </div>

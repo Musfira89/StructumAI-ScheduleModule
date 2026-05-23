@@ -3164,18 +3164,20 @@ export function SchedulingWorkspace({
   );
 
   const bulkIndent = useCallback(
-    (uids: string[]) => {
+    async (uids: string[]) => {
       if (uids.length === 0) return;
       const selectedSet = new Set(uids);
-      // Closure captures the pre-mutation `tasks` array. For each selected
-      // task, the new parent must be the nearest previous sibling that is
-      // NOT itself selected — otherwise consecutive siblings cascade into
-      // each other (1 → 1.1 → 1.1.1 → ...) instead of all flattening
-      // under the same previous unselected sibling (1.1, 1.2, 1.3, ...).
+      // Plan every reparenting BEFORE we issue any network calls. Using
+      // the closure-captured `tasks` snapshot guarantees that each task's
+      // target parent is computed against the pre-mutation siblings — we
+      // walk back over selected siblings so consecutive selections all
+      // flatten under the same eligible (unselected) anchor.
       const ordered = uids
         .map((uid) => taskMap.get(uid))
         .filter((t): t is Task => Boolean(t))
         .sort((a, b) => a.sort_order - b.sort_order);
+
+      const plan: Array<{ taskUid: string; newParentId: string }> = [];
       for (const t of ordered) {
         const siblings = tasks
           .filter((s) => s.parent_id === t.parent_id && !s.archived_at)
@@ -3186,28 +3188,73 @@ export function SchedulingWorkspace({
           parentIdx--;
         }
         if (parentIdx < 0) continue; // no eligible previous sibling
-        updateTaskMutation.mutate({
+        plan.push({
           taskUid: t.task_uid,
-          patch: { parent_id: siblings[parentIdx].task_uid },
+          newParentId: siblings[parentIdx].task_uid,
         });
+      }
+
+      // BUG FIX: issue updates SEQUENTIALLY via mutateAsync. The previous
+      // implementation fired N parallel mutations; each onSuccess
+      // overwrote the entire tasks list with whatever the server saw at
+      // that moment, so out-of-order responses could clobber earlier
+      // reparenting and only a subset of the selection would end up
+      // indented. Awaiting each call serialises them so the server
+      // applies a deterministic order and each subsequent response
+      // already includes the prior step's change.
+      for (const op of plan) {
+        try {
+          await updateTaskMutation.mutateAsync({
+            taskUid: op.taskUid,
+            patch: { parent_id: op.newParentId },
+          });
+        } catch {
+          // The mutation hook already surfaces a toast on error. Continue
+          // applying the remaining operations rather than aborting the
+          // whole batch — the user can re-select what didn't move.
+        }
       }
     },
     [taskMap, tasks, updateTaskMutation]
   );
 
   const bulkOutdent = useCallback(
-    (uids: string[]) => {
+    async (uids: string[]) => {
       if (uids.length === 0) return;
-      // Outdent leaves first so deeper levels resolve correctly.
+      // BUG FIX: same serialisation issue as bulkIndent — parallel calls
+      // raced on the response-side overwrite. Plan first, then issue
+      // mutations sequentially so each response reflects the cumulative
+      // state. Order deepest-first so a child outdent doesn't lose its
+      // grandparent if the parent is also being outdented in the same
+      // batch.
       const ordered = uids
         .map((uid) => taskMap.get(uid))
         .filter((t): t is Task => Boolean(t))
         .sort((a, b) => b.outline_level - a.outline_level);
+
+      const plan: Array<{ taskUid: string; newParentId: string | null }> = [];
       for (const t of ordered) {
-        handleIndentOutdent(t.task_uid, false);
+        if (!t.parent_id) continue;
+        const parent = taskMap.get(t.parent_id);
+        if (!parent) continue;
+        plan.push({
+          taskUid: t.task_uid,
+          newParentId: parent.parent_id ?? null,
+        });
+      }
+
+      for (const op of plan) {
+        try {
+          await updateTaskMutation.mutateAsync({
+            taskUid: op.taskUid,
+            patch: { parent_id: op.newParentId },
+          });
+        } catch {
+          // Continue applying remaining operations on failure.
+        }
       }
     },
-    [taskMap, handleIndentOutdent]
+    [taskMap, updateTaskMutation]
   );
 
   const [bulkMenuOpen, setBulkMenuOpen] = useState(false);

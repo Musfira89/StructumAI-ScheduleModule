@@ -7,7 +7,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   Copy,
   FileText,
@@ -20,6 +22,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+
+// FEATURE: cap the visible schedules at this many until the user clicks
+// "Show more". Keeps the page tidy when a project accumulates a lot of
+// schedules (matches the templates list behaviour).
+const SCHEDULES_INITIAL_VISIBLE = 8;
 import {
   useCreateSchedule,
   useDeleteAllSchedules,
@@ -101,6 +108,29 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
   // ghost IDs from deleted schedules.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState<{ ids: string[] } | null>(null);
+
+  // ── Show more / show less ────────────────────────────────────
+  // Collapses long schedule lists so the page doesn't feel
+  // overwhelming. Defaults to collapsed; expanded state survives
+  // across re-renders but resets if the project changes.
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    setShowAll(false);
+  }, [projectId]);
+  // When the user selects a card that is currently hidden, automatically
+  // expand the list so they can see the selection — otherwise the
+  // "N selected" count looks confusing.
+  useEffect(() => {
+    if (!showAll && selectedIds.size > SCHEDULES_INITIAL_VISIBLE) {
+      setShowAll(true);
+    }
+  }, [selectedIds, showAll]);
+
+  const hasOverflow = schedules.length > SCHEDULES_INITIAL_VISIBLE;
+  const visibleSchedules = showAll || !hasOverflow
+    ? schedules
+    : schedules.slice(0, SCHEDULES_INITIAL_VISIBLE);
+  const hiddenCount = schedules.length - visibleSchedules.length;
 
   // Drop any selected IDs that no longer exist in the list (e.g. after
   // a delete completes). Avoids the "Delete N selected" button reading
@@ -667,27 +697,68 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
 
         ) : (
           /* ── Schedule list ── */
-          <div
-            className="grid gap-3"
-            style={{
-              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
-            }}
-          >
-            {schedules.map((schedule) => (
-              <ScheduleCard
-                key={schedule.id}
-                schedule={schedule}
-                projectId={projectId}
-                onPrefetch={() => prefetchSchedule(schedule.id)}
-                onRename={() => requestRename(schedule.id, schedule.name)}
-                onDelete={() => requestDelete(schedule.id, schedule.name)}
-                isDeleting={deletingId === schedule.id}
-                isRenaming={renamingId === schedule.id}
-                isSelected={selectedIds.has(schedule.id)}
-                onToggleSelect={() => toggleSelect(schedule.id)}
-              />
-            ))}
-          </div>
+          <>
+            <div
+              className="grid gap-3"
+              style={{
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+              }}
+            >
+              {visibleSchedules.map((schedule) => (
+                <ScheduleCard
+                  key={schedule.id}
+                  schedule={schedule}
+                  projectId={projectId}
+                  onPrefetch={() => prefetchSchedule(schedule.id)}
+                  onRename={() => requestRename(schedule.id, schedule.name)}
+                  onDelete={() => requestDelete(schedule.id, schedule.name)}
+                  isDeleting={deletingId === schedule.id}
+                  isRenaming={renamingId === schedule.id}
+                  isSelected={selectedIds.has(schedule.id)}
+                  onToggleSelect={() => toggleSelect(schedule.id)}
+                />
+              ))}
+            </div>
+
+            {/* FEATURE: Show more / Show less toggle. Only rendered when
+                the project has more schedules than the initial cap, so
+                small projects don't see a useless button. */}
+            {hasOverflow && (
+              <div className="mt-5 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((v) => !v)}
+                  className="flex items-center gap-2 rounded-lg px-4 h-9 text-sm font-semibold transition-all"
+                  style={{
+                    background: "var(--bg-panel)",
+                    color: "var(--brand-teal)",
+                    border: "1px solid rgba(45,189,182,0.30)",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "rgba(45,189,182,0.08)";
+                    e.currentTarget.style.borderColor = "var(--brand-teal)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "var(--bg-panel)";
+                    e.currentTarget.style.borderColor = "rgba(45,189,182,0.30)";
+                  }}
+                  aria-expanded={showAll}
+                >
+                  {showAll ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Show less
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Show {hiddenCount} more
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </main>
 

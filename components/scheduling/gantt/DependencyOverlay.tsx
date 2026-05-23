@@ -21,8 +21,23 @@ import { ConnectorDragLine } from "./ConnectorDragLine";
 
 const BAR_TOP_OFFSET = 5;
 const BAR_HEIGHT = 22;
-const STUB_PX = 12;
-const ARROW_SIZE = 5;
+// Routing geometry — corrected per client feedback so lines do NOT
+// cut through the successor or other bars in between.
+//
+//   STUB_OUT — short horizontal segment immediately after the source.
+//   The vertical drop happens at predFinish + STUB_OUT, which keeps
+//   the line out of the source's own bar and out of the way of any
+//   other bar in pred's row.
+//
+//   STUB_IN — entry segment into the target. The line approaches the
+//   target's edge head-on rather than passing alongside it, so the
+//   arrowhead terminates AT the target's edge instead of inside the
+//   bar.
+const STUB_OUT = 10;
+const STUB_IN = 8;
+// Refined arrowhead. 6x5 reads cleanly without dominating the line.
+const ARROW_SIZE = 6;
+const ARROW_HEIGHT = 5;
 
 interface DependencyOverlayProps {
   dependencies: Dependency[];
@@ -97,33 +112,42 @@ export function DependencyOverlay({
       className="absolute left-0 top-0"
       style={{ width: totalWidth, height: totalHeight, pointerEvents: "none" }}
       xmlns="http://www.w3.org/2000/svg"
+      // QUALITY IMPROVEMENT: opt the whole overlay into geometric-precision
+      // rendering. This disables the default "optimizeSpeed" / pixel-
+      // snapping heuristic that some browsers apply to long thin SVG
+      // strokes, removing the staircase/jitter look on the elbow paths.
+      shapeRendering="geometricPrecision"
     >
       <defs>
         <marker
           id="arrow-gray"
           markerWidth={ARROW_SIZE}
-          markerHeight={ARROW_SIZE}
+          markerHeight={ARROW_HEIGHT}
           refX={ARROW_SIZE}
-          refY={ARROW_SIZE / 2}
+          refY={ARROW_HEIGHT / 2}
           orient="auto"
-          markerUnits="strokeWidth"
+          markerUnits="userSpaceOnUse"
         >
+          {/* QUALITY IMPROVEMENT: switched from strokeWidth-relative
+              units to userSpaceOnUse so the arrow size stays constant
+              regardless of the stroke width, and pointed the tip with
+              a sharper triangle. */}
           <path
-            d={`M 0 0 L ${ARROW_SIZE} ${ARROW_SIZE / 2} L 0 ${ARROW_SIZE} Z`}
+            d={`M 0 0 L ${ARROW_SIZE} ${ARROW_HEIGHT / 2} L 0 ${ARROW_HEIGHT} Z`}
             fill="var(--color-dependency, #718096)"
           />
         </marker>
         <marker
           id="arrow-red"
           markerWidth={ARROW_SIZE}
-          markerHeight={ARROW_SIZE}
+          markerHeight={ARROW_HEIGHT}
           refX={ARROW_SIZE}
-          refY={ARROW_SIZE / 2}
+          refY={ARROW_HEIGHT / 2}
           orient="auto"
-          markerUnits="strokeWidth"
+          markerUnits="userSpaceOnUse"
         >
           <path
-            d={`M 0 0 L ${ARROW_SIZE} ${ARROW_SIZE / 2} L 0 ${ARROW_SIZE} Z`}
+            d={`M 0 0 L ${ARROW_SIZE} ${ARROW_HEIGHT / 2} L 0 ${ARROW_HEIGHT} Z`}
             fill="var(--color-driving-dep, #e53e3e)"
           />
         </marker>
@@ -131,37 +155,40 @@ export function DependencyOverlay({
 
       {paths.map((p) => {
         const isHighlighted = showCriticalPath && p.isDriving;
+        const strokeColor = isHighlighted
+          ? "var(--color-driving-dep, #E53E3E)"
+          : "var(--color-dependency, #6B7280)";
         // Use the dependency's stable id as key — index-based keys cause
         // mis-matched animations when the dependency list is reordered.
         return (
         <g key={p.dep.id}>
-          {/* Visible line */}
+          {/* Visible connector line — slim crisp stroke, rounded
+              elbows so right-angle joints don't pixel-staircase. */}
           <path
             d={p.pathData!}
             fill="none"
-            stroke={isHighlighted ? "var(--color-driving-dep, #E53E3E)" : "var(--color-dependency, #718096)"}
-            strokeWidth={isHighlighted ? 2 : 1.5}
+            stroke={strokeColor}
+            strokeWidth={isHighlighted ? 1.75 : 1.25}
             strokeLinejoin="round"
+            strokeLinecap="round"
             markerEnd={`url(#arrow-${isHighlighted ? "red" : "gray"})`}
-            opacity={isHighlighted ? 0.9 : 0.62}
+            opacity={isHighlighted ? 1 : 0.9}
+            vectorEffect="non-scaling-stroke"
           />
+          {/* Refined endpoint circles — small, color-matched, subtly
+              outlined. Mark where the dependency leaves the
+              predecessor; the target side gets the arrowhead as its
+              terminator (no double-marking). Brought back per client
+              feedback — the previous lines without dots felt incomplete
+              and made it harder to spot where each line originated. */}
           <circle
             cx={p.from.x}
             cy={p.from.y}
-            r={isHighlighted ? 2.4 : 1.8}
-            fill={isHighlighted ? "var(--color-driving-dep, #E53E3E)" : "#94A3B8"}
-            stroke="white"
+            r={isHighlighted ? 2.2 : 1.8}
+            fill={strokeColor}
+            stroke="var(--bg-grid, #FFFFFF)"
             strokeWidth={1}
-            opacity={isHighlighted ? 0.82 : 0.42}
-          />
-          <circle
-            cx={p.to.x}
-            cy={p.to.y}
-            r={isHighlighted ? 2.4 : 1.8}
-            fill={isHighlighted ? "var(--color-driving-dep, #E53E3E)" : "#94A3B8"}
-            stroke="white"
-            strokeWidth={1}
-            opacity={isHighlighted ? 0.82 : 0.42}
+            opacity={isHighlighted ? 1 : 0.9}
           />
           {/* Invisible wide hit area for right-click */}
           {onContextMenu && (
@@ -285,11 +312,33 @@ function computeDepPath(
 /**
  * Build an elbow-routed SVG path between two points.
  *
- * The routing depends on the link type:
- * - For FS/FF: exits right from source
- * - For SS/SF: exits left from source
- * - For FS/SS: enters left at target
- * - For FF/SF: enters right at target
+ * Routing strategy (corrected per client feedback — the line must NOT
+ * cut through the successor or any other bar):
+ *
+ *   SIMPLE case (source exits forward of target's entry side):
+ *     • short stub out of source        →  (predFinish + STUB_OUT, predY)
+ *     • vertical drop at that same X    →  immediately after source
+ *     • horizontal along successor's Y  →  ends short of target by STUB_IN
+ *     • short horizontal entry into target
+ *
+ *     Dropping right after the source guarantees the vertical segment
+ *     sits in the source's row gap (which is empty after the source's
+ *     finish edge) instead of crossing intermediate bars further to
+ *     the right. The horizontal segment then runs along the
+ *     successor's row at its Y center, so it can only ever cross the
+ *     successor's own row — and it stops STUB_IN pixels short of the
+ *     target's edge, where the arrowhead takes over.
+ *
+ *   OVERLAP / BACKWARD case (source extends past target's entry):
+ *     • short stub out of source
+ *     • vertical detour above/below the row band
+ *     • horizontal segment along the detour
+ *     • vertical re-entry at the target's near side
+ *     • short horizontal entry into the target
+ *
+ * Variables:
+ *   exitsRight — true for FS/FF (line exits the right edge of source)
+ *   entersLeft — true for FS/SS (line enters the left edge of target)
  */
 function buildElbowPath(
   from: Point,
@@ -301,30 +350,58 @@ function buildElbowPath(
   const exitsRight = linkType === "FS" || linkType === "FF";
   const entersLeft = isStartTarget;
 
-  const stubOut = exitsRight ? STUB_PX : -STUB_PX;
-  const stubIn = entersLeft ? -STUB_PX : STUB_PX;
+  const exitDir = exitsRight ? 1 : -1;
+  const entryDir = entersLeft ? -1 : 1;
 
-  const midX1 = from.x + stubOut;
-  const midX2 = to.x + stubIn;
+  // Vertical drop happens at this X — right after the source's edge.
+  const dropX = from.x + exitDir * STUB_OUT;
+  // The horizontal entry into the target starts here — short of the
+  // target's edge by STUB_IN, so the arrowhead has a clear approach.
+  const entryX = to.x + entryDir * STUB_IN;
 
-  // Simple case: source is to the left of target with enough room
-  if ((exitsRight && midX1 < midX2) || (!exitsRight && midX1 > midX2)) {
-    const midX = (midX1 + midX2) / 2;
-    return `M ${from.x} ${from.y} L ${midX1} ${from.y} L ${midX1} ${to.y} L ${to.x} ${to.y}`;
+  // SIMPLE case — drop is on the correct side of the entry stub.
+  const simpleForward =
+    (exitsRight && dropX <= entryX) ||
+    (!exitsRight && dropX >= entryX);
+
+  if (simpleForward) {
+    return [
+      `M ${from.x} ${from.y}`,
+      `L ${dropX} ${from.y}`,    // short stub out of source
+      `L ${dropX} ${to.y}`,      // vertical drop just after source
+      `L ${to.x} ${to.y}`,       // horizontal along successor row to target
+    ].join(" ");
   }
 
-  // Complex case: need to route around (go above or below)
+  // TIGHT-GAP case — source and target are close together in the
+  // forward direction but the stubs overlap. Drop at the midpoint
+  // between source-exit and target-edge so the line stays visibly
+  // short rather than detouring above/below.
+  const tightForward =
+    (exitsRight && from.x < to.x) || (!exitsRight && from.x > to.x);
+  if (tightForward) {
+    const midX = (from.x + to.x) / 2;
+    return [
+      `M ${from.x} ${from.y}`,
+      `L ${midX} ${from.y}`,
+      `L ${midX} ${to.y}`,
+      `L ${to.x} ${to.y}`,
+    ].join(" ");
+  }
+
+  // OVERLAP / BACKWARD case — route via a detour band above or below
+  // the rows so the line doesn't pass through the source bar.
   const goDown = from.y <= to.y;
   const detourY = goDown
-    ? Math.max(from.y, to.y) + rowHeight * 0.6
-    : Math.min(from.y, to.y) - rowHeight * 0.6;
+    ? Math.max(from.y, to.y) + rowHeight * 0.5
+    : Math.min(from.y, to.y) - rowHeight * 0.5;
 
   return [
     `M ${from.x} ${from.y}`,
-    `L ${midX1} ${from.y}`,
-    `L ${midX1} ${detourY}`,
-    `L ${midX2} ${detourY}`,
-    `L ${midX2} ${to.y}`,
+    `L ${dropX} ${from.y}`,
+    `L ${dropX} ${detourY}`,
+    `L ${entryX} ${detourY}`,
+    `L ${entryX} ${to.y}`,
     `L ${to.x} ${to.y}`,
   ].join(" ");
 }

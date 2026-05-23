@@ -97,6 +97,20 @@ export function CalendarManagerPanel({
   const [exceptionLabel, setExceptionLabel] = useState("");
   const [exceptionWindows, setExceptionWindows] = useState("08:00-17:00");
 
+  // ── BUG FIX: keep an in-progress text buffer for each weekday's work-
+  // hours input so that typing "08" or "08:" doesn't immediately blank out
+  // the day. The buffer is committed to `draft.workweek[day]` only when the
+  // text parses to one or more valid windows, OR on blur (in which case
+  // invalid input is rolled back to the previous valid value).
+  const [windowDrafts, setWindowDrafts] = useState<Partial<Record<keyof WorkWeek, string>>>({});
+
+  // Reset transient text buffers whenever we switch calendars — otherwise
+  // typing on calendar A then clicking calendar B would carry the
+  // unsaved buffer across.
+  useEffect(() => {
+    setWindowDrafts({});
+  }, [selectedCalendar?.id]);
+
   useEffect(() => {
     if (!selectedCalendar && (defaultScheduleCalendar ?? calendars[0])) {
       setSelectedId((defaultScheduleCalendar ?? calendars[0])!.id);
@@ -366,19 +380,30 @@ export function CalendarManagerPanel({
                   <div className="mt-2 space-y-1">
                     {(["mon","tue","wed","thu","fri"] as const).map((day) => {
                       const isWorking = draft.workweek[day].length > 0;
+                      // BUG FIX: show the in-progress text if the user is mid-edit;
+                      // otherwise show the formatted current windows.
+                      const inputValue =
+                        windowDrafts[day] ?? formatWindows(draft.workweek[day]);
                       return (
                         <div key={day} className="flex items-center gap-2.5">
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              // Clear any stale text buffer so the new state
+                              // is reflected in the input on next render.
+                              setWindowDrafts((p) => {
+                                const next = { ...p };
+                                delete next[day];
+                                return next;
+                              });
                               setDraft((p) => ({
                                 ...p,
                                 workweek: {
                                   ...p.workweek,
                                   [day]: isWorking ? [] : [["08:00", "17:00"]],
                                 },
-                              }))
-                            }
+                              }));
+                            }}
                             className={`h-6 w-10 shrink-0 rounded-md text-[10px] font-bold uppercase tracking-wide transition-colors ${
                               isWorking
                                 ? "bg-[var(--color-primary,#2DBDB6)]/20 text-[var(--color-primary,#2DBDB6)]"
@@ -388,13 +413,53 @@ export function CalendarManagerPanel({
                             {DAY_LABELS[day]}
                           </button>
                           <input
-                            value={formatWindows(draft.workweek[day])}
+                            value={inputValue}
                             onChange={(e) => {
-                              const windows = parseWindows(e.target.value);
-                              setDraft((p) => ({
-                                ...p,
-                                workweek: { ...p.workweek, [day]: windows },
-                              }));
+                              const text = e.target.value;
+                              setWindowDrafts((p) => ({ ...p, [day]: text }));
+                              const windows = parseWindows(text);
+                              // Only mutate the workweek when the input
+                              // parses to at least one valid time window.
+                              // This prevents partial typing like "08" from
+                              // flipping the day to non-working.
+                              if (windows.length > 0) {
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: { ...p.workweek, [day]: windows },
+                                }));
+                              }
+                            }}
+                            onBlur={(e) => {
+                              const text = e.target.value.trim();
+                              const windows = parseWindows(text);
+                              // Empty text => user explicitly cleared the
+                              // input, treat that as "non-working".
+                              // Otherwise if invalid, roll back the text
+                              // buffer to the last valid value.
+                              if (text === "") {
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: { ...p.workweek, [day]: [] },
+                                }));
+                              } else if (windows.length === 0) {
+                                // Invalid — roll back the visible text.
+                                setWindowDrafts((p) => {
+                                  const next = { ...p };
+                                  delete next[day];
+                                  return next;
+                                });
+                                return;
+                              } else {
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: { ...p.workweek, [day]: windows },
+                                }));
+                              }
+                              setWindowDrafts((p) => {
+                                const next = { ...p };
+                                delete next[day];
+                                return next;
+                              });
                             }}
                             placeholder={isWorking ? "08:00-17:00" : "Non-working"}
                             disabled={!isWorking}
@@ -420,6 +485,11 @@ export function CalendarManagerPanel({
                     {(["sat","sun"] as const).map((day) => {
                       const isWorking = draft.workweek[day].length > 0;
                       const defaultHours = formatWindows(draft.workweek.mon) || "08:00-17:00";
+                      // BUG FIX: same in-progress text buffer pattern as
+                      // the weekday inputs so the day doesn't flip to
+                      // non-working mid-keystroke.
+                      const inputValue =
+                        windowDrafts[day] ?? formatWindows(draft.workweek[day]);
                       return (
                         <div key={day} className="flex items-center gap-2.5 mb-1.5">
                           {/* Label + toggle */}
@@ -438,19 +508,24 @@ export function CalendarManagerPanel({
                               type="button"
                               role="switch"
                               aria-checked={isWorking}
-                              onClick={() =>
-                              setDraft((p) => ({
-                                ...p,
-                                workweek: {
-                                  ...p.workweek,
-                                  [day]: isWorking ? [] : parseWindows(defaultHours),
-                                },
-                                allow_weekend_work:
-                                  day === "sat"
-                                    ? !isWorking || p.workweek.sun.length > 0
-                                    : p.workweek.sat.length > 0 || !isWorking,
-                                }))
-                              }
+                              onClick={() => {
+                                setWindowDrafts((p) => {
+                                  const next = { ...p };
+                                  delete next[day];
+                                  return next;
+                                });
+                                setDraft((p) => ({
+                                  ...p,
+                                  workweek: {
+                                    ...p.workweek,
+                                    [day]: isWorking ? [] : parseWindows(defaultHours),
+                                  },
+                                  allow_weekend_work:
+                                    day === "sat"
+                                      ? !isWorking || p.workweek.sun.length > 0
+                                      : p.workweek.sat.length > 0 || !isWorking,
+                                }));
+                              }}
                               className={`relative ml-auto inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
                                 isWorking ? "bg-[var(--color-primary,#2DBDB6)]" : "bg-[var(--sched-border)]"
                               }`}
@@ -464,13 +539,49 @@ export function CalendarManagerPanel({
                           {/* Hours input — only visible when enabled */}
                           {isWorking ? (
                             <input
-                              value={formatWindows(draft.workweek[day])}
+                              value={inputValue}
                               onChange={(e) => {
-                                const windows = parseWindows(e.target.value);
-                                setDraft((p) => ({
-                                  ...p,
-                                  workweek: { ...p.workweek, [day]: windows },
-                                }));
+                                const text = e.target.value;
+                                setWindowDrafts((p) => ({ ...p, [day]: text }));
+                                const windows = parseWindows(text);
+                                if (windows.length > 0) {
+                                  setDraft((p) => ({
+                                    ...p,
+                                    workweek: { ...p.workweek, [day]: windows },
+                                  }));
+                                }
+                              }}
+                              onBlur={(e) => {
+                                const text = e.target.value.trim();
+                                const windows = parseWindows(text);
+                                if (text === "") {
+                                  // Explicit clear — turn day off and flip toggle.
+                                  setDraft((p) => ({
+                                    ...p,
+                                    workweek: { ...p.workweek, [day]: [] },
+                                    allow_weekend_work:
+                                      day === "sat"
+                                        ? p.workweek.sun.length > 0
+                                        : p.workweek.sat.length > 0,
+                                  }));
+                                } else if (windows.length === 0) {
+                                  setWindowDrafts((p) => {
+                                    const next = { ...p };
+                                    delete next[day];
+                                    return next;
+                                  });
+                                  return;
+                                } else {
+                                  setDraft((p) => ({
+                                    ...p,
+                                    workweek: { ...p.workweek, [day]: windows },
+                                  }));
+                                }
+                                setWindowDrafts((p) => {
+                                  const next = { ...p };
+                                  delete next[day];
+                                  return next;
+                                });
                               }}
                               placeholder="08:00-17:00"
                               className="scheduler-input h-7 min-w-0 flex-1 rounded px-2 text-[12px]"

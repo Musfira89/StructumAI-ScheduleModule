@@ -327,26 +327,36 @@ function InteractiveGanttRowInner({
 
   // Snap the visible bar to whole calendar-day columns.
   //
-  // The grid formats dates with `getUTCDate()`, so the visual must also
-  // align to UTC day boundaries — otherwise a task whose grid row reads
-  // "4/23 → 4/24" can end up with a bar that visually starts on 4/22
-  // (local) or extends into 4/25 (snap + 1).
+  // BUG FIX: The Gantt body's column grid is laid out at LOCAL midnight
+  // (see `generateMinorTicks` / `generateNonWorkingColumns`, which both
+  // advance via `setHours(0,0,0,0)` and `setDate(... + 1)`). The bar
+  // therefore MUST also snap to local midnight; using `Date.UTC(...)`
+  // here shifted the bar by the local timezone offset (e.g. +5:30 in IST
+  // → ~8.7px right at 38 px/day), so a 1-day bar ended one column too
+  // far right and visually "bled" into the next day. Snapping to local
+  // midnight aligns the bar's left edge exactly with the day column.
   //
-  // Width = `Math.ceil((finish - start) / 1 day) × pxPerDay`, with a
-  // minimum of 1 day. This works regardless of whether `finish_at` is
-  // stored as the work-end timestamp (17:00) or the next-workday start
-  // (08:00 next day): both round up to the same whole-day count, and a
-  // 1-day task always renders exactly one column wide.
+  // Width: prefer `Math.round` over `Math.ceil` so that small floating-
+  // point overshoot (e.g. 1.0001 days) doesn't promote a 1-day bar into
+  // a 2-day-wide bar. With a 1-day minimum we still guarantee single-
+  // day tasks render one whole column wide.
   const MS_PER_DAY = 24 * 60 * 60 * 1000;
-  const startDay = new Date(
-    Date.UTC(
-      startDate.getUTCFullYear(),
-      startDate.getUTCMonth(),
-      startDate.getUTCDate()
-    )
-  );
-  const rawDayFraction = (finishDate.getTime() - startDate.getTime()) / MS_PER_DAY;
-  const visualDays = Math.max(1, Math.ceil(rawDayFraction));
+  const startDay = new Date(startDate);
+  startDay.setHours(0, 0, 0, 0); // LOCAL midnight — matches column grid
+  // Number of LOCAL day columns the bar should span:
+  //   offsetDays = (finishMoment - localMidnightOfStart) / 1 day
+  //   width      = ceil(offsetDays), minimum 1
+  // `ceil` correctly handles all the conventions our engine produces:
+  //   • finish = same-day 16:00 (8h after 08:00) → 0.67 → 1 column
+  //   • finish = next-day 16:00 (2d task)         → 1.67 → 2 columns
+  //   • finish = exactly next-day midnight        → 1.00 → 1 column
+  //   • finish = Friday 16:00 from Monday (5d)    → 4.67 → 5 columns
+  // We deliberately stopped using `Math.round` on a 24-hour fraction
+  // because it under-counted multi-day tasks (a 2d task is only ~32h
+  // real elapsed time, which rounds DOWN to 1 day).
+  const finishOffsetDays =
+    (finishDate.getTime() - startDay.getTime()) / MS_PER_DAY;
+  const visualDays = Math.max(1, Math.ceil(finishOffsetDays));
 
   let barLeft = dateToX(startDay, dateRange.refStart, pxPerDay);
   let barWidth = Math.max(visualDays * pxPerDay, 2);
@@ -612,6 +622,9 @@ function InteractiveGanttRowInner({
   const isDragging = isDragMember;
   // Inspection/permit tasks keep their inspection color even on the
   // critical path so users can still distinguish them at a glance.
+  // (Critical-path tasks are signaled via the red CONNECTOR ARROWS,
+  // not by re-coloring the bars — bars stay teal as a deliberate
+  // client preference.)
   const barColor = isInspection
     ? "var(--gantt-inspection, #F59E0B)"
     : "var(--gantt-bar, var(--brand-teal, #2DBDB6))";

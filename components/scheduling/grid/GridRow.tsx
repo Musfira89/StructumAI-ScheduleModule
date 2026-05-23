@@ -414,7 +414,29 @@ function GridRowInner({
                   title={displayTaskName(task) || undefined}
                 >
                   {rawValue ? (
-                    displayTaskName(task)
+                    <>
+                      {displayTaskName(task)}
+                      {/* FEATURE: show the rolled-up duration next to the
+                          parent / summary task name (the row that has an
+                          expand/collapse "dropdown" chevron). MS Project /
+                          Primavera convention. The value is rendered as a
+                          quiet badge so it doesn't compete with the name
+                          itself. Leaf rows still rely on the dedicated
+                          Duration column. */}
+                      {isSummary && (
+                        <span
+                          className="ml-1.5 inline-flex shrink-0 items-center rounded px-1.5 py-px text-[10px] font-semibold tabular-nums"
+                          style={{
+                            background: "var(--bg-grid-alt)",
+                            color: "var(--text-tertiary)",
+                            border: "1px solid var(--grid-border-subtle)",
+                          }}
+                          title="Rolled-up duration"
+                        >
+                          {formatDuration(task.duration_minutes, hoursPerDay)}
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <span style={{ fontStyle: "italic", color: "var(--text-disabled)" }}>
                       (untitled)

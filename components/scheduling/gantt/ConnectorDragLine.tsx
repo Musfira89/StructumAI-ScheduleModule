@@ -61,16 +61,23 @@ export function ConnectorDragLine({
   const targetY = connectorDrag.mouseY - ganttRect.top + ganttEl.scrollTop;
 
   return (
+    // QUALITY IMPROVEMENT: render the rubber-band line with rounded caps,
+    // a slightly thicker stroke, and shape-rendering="geometricPrecision"
+    // so the dashed pattern reads crisply at any DPR. A subtle drop
+    // shadow lifts it off the bars beneath without obscuring them.
     <line
       x1={sourceX}
       y1={sourceY}
       x2={targetX}
       y2={targetY}
       stroke="var(--color-primary, #185ABD)"
-      strokeWidth={2}
+      strokeWidth={2.25}
       strokeDasharray="6 4"
-      opacity={0.8}
+      strokeLinecap="round"
+      opacity={0.9}
       pointerEvents="none"
+      shapeRendering="geometricPrecision"
+      style={{ filter: "drop-shadow(0 1px 1px rgba(0,0,0,0.18))" }}
     />
   );
 }
