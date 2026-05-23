@@ -271,6 +271,48 @@ export function getWorkingMinutesBetween(
 }
 
 /**
+ * Compute the effective hours-per-day from a workweek's daily windows.
+ *
+ * WHY this exists:
+ *   The calendar has TWO pieces of related data — a `hours_per_day`
+ *   number and a `workweek` of time-of-day windows. When these two
+ *   disagree, scheduling math breaks: e.g. a workweek of 08:00–17:00
+ *   (9 hours of real working time per day) paired with hours_per_day=8
+ *   means the engine treats "1d" as 480 minutes, but the calendar's
+ *   actual working window is 540 minutes. The 60-minute mismatch causes
+ *   a 1-day task that has a predecessor to spill into the next calendar
+ *   day, even though there is plenty of room in the same day.
+ *
+ *   By deriving hours_per_day directly from the workweek's minutes per
+ *   day, "1d" ALWAYS equals "one full calendar working day". A 1d task
+ *   that starts at the beginning of its day's window finishes at the
+ *   end of the same window — no rollover, no surprise multi-day spans.
+ *
+ * Strategy: take the first non-empty weekday's windows (Mon first,
+ * then Tue → Sun). If every day is empty, fall back to the supplied
+ * default (typically the stored hours_per_day).
+ */
+export function computeEffectiveHoursPerDay(
+  workweek: WorkWeek,
+  fallback: number
+): number {
+  const order: (keyof WorkWeek)[] = [
+    "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+  ];
+  for (const day of order) {
+    const windows = workweek?.[day] ?? [];
+    if (windows.length === 0) continue;
+    const minutes = windows.reduce((acc, [start, end]) => {
+      const [sh, sm] = start.split(":").map(Number);
+      const [eh, em] = end.split(":").map(Number);
+      return acc + (eh * 60 + em) - (sh * 60 + sm);
+    }, 0);
+    if (minutes > 0) return minutes / 60;
+  }
+  return fallback;
+}
+
+/**
  * Convert a duration from one unit to minutes using the calendar's hours_per_day.
  */
 export function toMinutes(

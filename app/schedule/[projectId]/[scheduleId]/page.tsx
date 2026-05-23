@@ -14,6 +14,7 @@ import { useScheduleBootstrap, useUpdateSchedule } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { computeEffectiveHoursPerDay } from "@/lib/scheduling/calendar-resolver";
 
 interface PageProps {
   params: Promise<{ projectId: string; scheduleId: string }>;
@@ -283,12 +284,24 @@ export default function SchedulePage({ params }: PageProps) {
       </header>
 
       {/* Workspace */}
+      {/* Bug fix: derive hours-per-day from the calendar's workweek so
+          the UI's parseDuration / formatDuration agree with the engine.
+          If the stored hours_per_day disagreed with the workweek, the
+          UI would write "1d" as a number of minutes that didn't equal
+          one calendar working day, causing visible start/finish drift. */}
       <SchedulingWorkspace
         projectId={projectId}
         scheduleId={scheduleId}
         projectStartDate={schedule.project_start_date}
         calendar={defaultCalendar}
-        hoursPerDay={defaultCalendar?.hours_per_day ?? 8}
+        hoursPerDay={
+          defaultCalendar
+            ? computeEffectiveHoursPerDay(
+                defaultCalendar.workweek,
+                Number(defaultCalendar.hours_per_day) || 8
+              )
+            : 8
+        }
       />
 
     </div>

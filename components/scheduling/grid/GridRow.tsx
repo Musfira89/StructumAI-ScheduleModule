@@ -79,6 +79,9 @@ function GridRowInner({
   hoursPerDay,
 }: GridRowProps) {
   const isSummary = task.is_summary || hasChildren;
+  // Milestone icon driven SOLELY by the explicit `is_milestone` flag.
+  // 0-duration tasks that are not flagged as milestones stay as
+  // regular (zero-span) tasks.
   const isMilestone = task.is_milestone;
   const isComplete = progressPercent(task) >= 100 || !!task.actual_finish;
 

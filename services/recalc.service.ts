@@ -19,7 +19,10 @@ import {
   type EngineResult,
   type EngineInput,
 } from "@/lib/scheduling/scheduling-engine";
-import type { CalendarData } from "@/lib/scheduling/calendar-resolver";
+import {
+  computeEffectiveHoursPerDay,
+  type CalendarData,
+} from "@/lib/scheduling/calendar-resolver";
 import type { Calendar, Task } from "@/types";
 
 export interface RecalcServiceResult {
@@ -201,11 +204,21 @@ async function loadCalendarsById(
 }
 
 function toCalendarData(calendar: Calendar): CalendarData {
+  // BUG FIX (client report: "1d task spans 2–4 days", "0d task spans
+  // 1 day"): the stored hours_per_day can disagree with the workweek's
+  // real working minutes. e.g. windows 08:00–17:00 (9h) paired with
+  // hours_per_day=8 — the engine treats "1d" as 480 min, but the
+  // calendar window has 540 min available, so a task with a predecessor
+  // mid-window spills 60 min into the next day. We always derive the
+  // effective hours_per_day from the workweek so "1 day" = exactly one
+  // calendar working day.
+  const stored = Number(calendar.hours_per_day);
+  const effective = computeEffectiveHoursPerDay(calendar.workweek, stored);
   return {
     workweek: calendar.workweek,
     holidays: calendar.holidays,
     exceptions: calendar.exceptions,
-    hours_per_day: Number(calendar.hours_per_day),
+    hours_per_day: effective,
     timezone: calendar.timezone,
     allow_weekend_work: calendar.allow_weekend_work ?? false,
   };

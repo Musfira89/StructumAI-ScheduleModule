@@ -22,19 +22,24 @@ import { ConnectorDragLine } from "./ConnectorDragLine";
 const BAR_TOP_OFFSET = 5;
 const BAR_HEIGHT = 22;
 // Routing geometry — corrected per client feedback so lines do NOT
-// cut through the successor or other bars in between.
+// cut through the successor or any other bar.
 //
-//   STUB_OUT — short horizontal segment immediately after the source.
-//   The vertical drop happens at predFinish + STUB_OUT, which keeps
-//   the line out of the source's own bar and out of the way of any
-//   other bar in pred's row.
+//   STUB_OUT — horizontal segment immediately after the source. The
+//   vertical drop happens at predFinish + STUB_OUT, which keeps the
+//   line out of the source's own bar and out of the way of any other
+//   bar in pred's row.
 //
 //   STUB_IN — entry segment into the target. The line approaches the
-//   target's edge head-on rather than passing alongside it, so the
-//   arrowhead terminates AT the target's edge instead of inside the
-//   bar.
+//   target's edge but stops short by ARROW_TIP_GAP pixels so the
+//   arrowhead floats just outside the bar.
+//
+//   ARROW_TIP_GAP — extra breathing space between the arrow's tip and
+//   the target bar's edge. Without this gap the arrow visually sat
+//   ON the bar (or appeared to enter it), which the client called out
+//   as "arrows going inside the bar".
 const STUB_OUT = 10;
 const STUB_IN = 8;
+const ARROW_TIP_GAP = 3;
 // Refined arrowhead. 6x5 reads cleanly without dominating the line.
 const ARROW_SIZE = 6;
 const ARROW_HEIGHT = 5;
@@ -175,20 +180,20 @@ export function DependencyOverlay({
             opacity={isHighlighted ? 1 : 0.9}
             vectorEffect="non-scaling-stroke"
           />
-          {/* Refined endpoint circles — small, color-matched, subtly
-              outlined. Mark where the dependency leaves the
-              predecessor; the target side gets the arrowhead as its
-              terminator (no double-marking). Brought back per client
-              feedback — the previous lines without dots felt incomplete
-              and made it harder to spot where each line originated. */}
+          {/* Source endpoint dot — pulled OFF the bar's edge by a few
+              pixels (in the same direction the line exits) so it sits
+              cleanly in the empty space immediately outside the source
+              bar instead of overlapping the bar fill. The original
+              centred-on-edge placement showed up in the PDF report as
+              little red marks "cutting" the bar. */}
           <circle
-            cx={p.from.x}
+            cx={p.from.x + p.exitDx}
             cy={p.from.y}
-            r={isHighlighted ? 2.2 : 1.8}
+            r={isHighlighted ? 2 : 1.6}
             fill={strokeColor}
             stroke="var(--bg-grid, #FFFFFF)"
-            strokeWidth={1}
-            opacity={isHighlighted ? 1 : 0.9}
+            strokeWidth={0.75}
+            opacity={isHighlighted ? 1 : 0.85}
           />
           {/* Invisible wide hit area for right-click */}
           {onContextMenu && (
@@ -231,6 +236,10 @@ interface DepPath {
   isDriving: boolean;
   from: Point;
   to: Point;
+  /** Horizontal offset (positive = right, negative = left) to nudge
+   *  the source endpoint dot OFF the source bar's edge so it sits in
+   *  empty space. Driven by which side of the source the line exits. */
+  exitDx: number;
 }
 
 interface DepPathWithDep extends DepPath {
@@ -267,27 +276,35 @@ function computeDepPath(
   let from: Point;
   let to: Point;
   let isStartTarget: boolean;
+  // Direction the line exits the source bar: +1 = exits right (FS/FF),
+  // -1 = exits left (SS/SF). Used to offset the source endpoint dot
+  // outside the bar.
+  let exitDirection: 1 | -1;
 
   switch (dep.link_type) {
     case "FS":
       from = { x: predFinish, y: predCenterY };
       to = { x: succStart, y: succCenterY };
       isStartTarget = true;
+      exitDirection = 1;
       break;
     case "SS":
       from = { x: predStart, y: predCenterY };
       to = { x: succStart, y: succCenterY };
       isStartTarget = true;
+      exitDirection = -1;
       break;
     case "FF":
       from = { x: predFinish, y: predCenterY };
       to = { x: succFinish, y: succCenterY };
       isStartTarget = false;
+      exitDirection = 1;
       break;
     case "SF":
       from = { x: predStart, y: predCenterY };
       to = { x: succFinish, y: succCenterY };
       isStartTarget = false;
+      exitDirection = -1;
       break;
     default:
       return null;
@@ -306,6 +323,9 @@ function computeDepPath(
     isDriving: dep.is_driving,
     from,
     to,
+    // Nudge the source dot ~2 px in the exit direction so it sits just
+    // OFF the source bar (not on top of its edge).
+    exitDx: exitDirection * 2,
   };
 }
 
@@ -358,6 +378,10 @@ function buildElbowPath(
   // The horizontal entry into the target starts here — short of the
   // target's edge by STUB_IN, so the arrowhead has a clear approach.
   const entryX = to.x + entryDir * STUB_IN;
+  // FINAL endpoint — pulled back from the bar's actual edge by
+  // ARROW_TIP_GAP so the arrowhead sits clearly OUTSIDE the bar
+  // (was overlapping the bar interior per client feedback).
+  const arrowTipX = to.x + (entersLeft ? -ARROW_TIP_GAP : ARROW_TIP_GAP);
 
   // SIMPLE case — drop is on the correct side of the entry stub.
   const simpleForward =
@@ -367,9 +391,9 @@ function buildElbowPath(
   if (simpleForward) {
     return [
       `M ${from.x} ${from.y}`,
-      `L ${dropX} ${from.y}`,    // short stub out of source
-      `L ${dropX} ${to.y}`,      // vertical drop just after source
-      `L ${to.x} ${to.y}`,       // horizontal along successor row to target
+      `L ${dropX} ${from.y}`,       // short stub out of source
+      `L ${dropX} ${to.y}`,         // vertical drop just after source
+      `L ${arrowTipX} ${to.y}`,     // horizontal toward target, ending before its edge
     ].join(" ");
   }
 
@@ -385,7 +409,7 @@ function buildElbowPath(
       `M ${from.x} ${from.y}`,
       `L ${midX} ${from.y}`,
       `L ${midX} ${to.y}`,
-      `L ${to.x} ${to.y}`,
+      `L ${arrowTipX} ${to.y}`,
     ].join(" ");
   }
 
@@ -402,6 +426,6 @@ function buildElbowPath(
     `L ${dropX} ${detourY}`,
     `L ${entryX} ${detourY}`,
     `L ${entryX} ${to.y}`,
-    `L ${to.x} ${to.y}`,
+    `L ${arrowTipX} ${to.y}`,
   ].join(" ");
 }

@@ -169,9 +169,27 @@ function resolveTaskCalendar(
   };
 }
 
-// Builds a list of contiguous segments across the bar's date range.
-// Each segment has a pixel offset from barLeft, a pixel width, and
-// whether it represents working or non-working time.
+// Build the per-day segments that fill a bar's container.
+//
+// CRITICAL FIX (client feedback "1d task splits, makes no sense"):
+// segments are now built in WHOLE-DAY UNITS, not in time-fraction units.
+//
+//   Before: a 1d task (08:00 → 16:00 = 8h) produced a single 12.67-px-wide
+//   segment inside a 38-px-wide column, leaving 25 px empty on the right.
+//   That looked like the bar was "split" or "shrunk" mid-column.
+//
+//   Now: each day the bar spans contributes one full column-width
+//   segment, working or non-working. Consecutive same-state days merge.
+//   The total of all segments equals the bar's container width, so:
+//     • 1d task → one full-column working segment (no shrink)
+//     • Mon→Fri task → one solid 5-column working segment
+//     • Mon→next-Mon task → 5-col working + 2-col non-working + 1-col
+//       working — visibly broken at the weekend, matching the older
+//       client-approved rendering.
+//
+// The caller's `visualDays` uses Math.ceil on the same offset, so the
+// segment count matches `visualDays` exactly and there's no gap or
+// overflow at the end of the bar.
 function buildBarSegments(
   startDate: Date,
   finishDate: Date,
@@ -180,71 +198,39 @@ function buildBarSegments(
   task: Task
 ): Array<{ relX: number; w: number; isWorking: boolean }> {
   const MS_PER_DAY = 86_400_000;
-  const startMs = startDate.getTime();
-  const finishMs = finishDate.getTime();
-  if (finishMs <= startMs) {
-    return [{ relX: 0, w: 1, isWorking: true }];
-  }
+
+  // Snap both ends to LOCAL midnight — matches the column grid (see
+  // `generateMinorTicks` / `generateNonWorkingColumns`) and the caller's
+  // `startDay` for `barLeft`.
+  const startDay = new Date(startDate);
+  startDay.setHours(0, 0, 0, 0);
+
+  // Number of day columns the bar occupies. Must match the caller's
+  // visualDays = max(1, ceil(finishOffsetDays)) so segments fill the
+  // container exactly.
+  const finishOffsetDays =
+    (finishDate.getTime() - startDay.getTime()) / MS_PER_DAY;
+  const totalDays = Math.max(1, Math.ceil(finishOffsetDays));
 
   const resolvedCalendar = resolveTaskCalendar(calendarData, task);
   const segments: Array<{ relX: number; w: number; isWorking: boolean }> = [];
-  // Snap the cursor to LOCAL midnight of the start day so day boundaries
-  // line up with the on-screen column grid (which is also drawn at local
-  // midnight by `generateNonWorkingColumns`). The segment positions are
-  // measured FROM the bar's startMs, but each per-day boundary is at a
-  // local midnight, ensuring the visual break sits on the column edge.
-  const cursor = new Date(startDate);
-  cursor.setHours(0, 0, 0, 0);
-  const endDay = new Date(finishDate);
-  endDay.setHours(0, 0, 0, 0);
 
-  while (cursor <= endDay) {
-    const dayStart = cursor.getTime();
-    // dayEnd uses the next LOCAL midnight (not dayStart + 24h) so it
-    // survives DST transitions correctly. Without this, on a spring-
-    // forward day the segment would be 1h too long and the next day's
-    // segment would visually shift left by 1h.
-    const nextCursor = new Date(cursor);
-    nextCursor.setDate(nextCursor.getDate() + 1);
-    const dayEnd = nextCursor.getTime();
-    const effectiveStart = Math.max(startMs, dayStart);
-    const effectiveEnd = Math.min(finishMs, dayEnd);
-
-    if (effectiveEnd > effectiveStart) {
-      const working = resolvedCalendar
-        ? isWorkingDay(cursor, resolvedCalendar)
-        : isDayWorking(cursor, null, task);
-      // Round to whole pixels so the segment edges land exactly on the
-      // column-grid pixel boundaries. Sub-pixel positions caused the
-      // user-reported "bars look like they break between Th 7 and Fr 8
-      // instead of at Sa 9 / Su 10" — the segment edge was rendering
-      // at e.g. 12.4px while the Sat column edge was at 12px, leaving
-      // a one-pixel sliver mid-bar that read like a wrong break.
-      const relX = Math.round(
-        ((effectiveStart - startMs) / MS_PER_DAY) * pxPerDay
-      );
-      const segEnd = Math.round(
-        ((effectiveEnd - startMs) / MS_PER_DAY) * pxPerDay
-      );
-      const w = Math.max(segEnd - relX, 1);
-      const last = segments[segments.length - 1];
-
-      if (last && last.isWorking === working) {
-        // Extend the previous same-state segment so contiguous working
-        // (or non-working) days render as ONE continuous block. Always
-        // recompute width from the absolute end position so floating
-        // partial-day pieces can't leave a stray gap.
-        last.w = Math.max(segEnd - last.relX, last.w);
-      } else {
-        segments.push({
-          relX,
-          w,
-          isWorking: working,
-        });
-      }
+  const cursor = new Date(startDay);
+  for (let i = 0; i < totalDays; i++) {
+    const working = resolvedCalendar
+      ? isWorkingDay(cursor, resolvedCalendar)
+      : isDayWorking(cursor, null, task);
+    const relX = i * pxPerDay;
+    const last = segments[segments.length - 1];
+    if (last && last.isWorking === working) {
+      // Extend the previous same-state run (Mon+Tue+Wed → one segment).
+      last.w += pxPerDay;
+    } else {
+      segments.push({ relX, w: pxPerDay, isWorking: working });
     }
-
-    cursor.setTime(nextCursor.getTime());
+    // Advance one local day. `setDate(getDate() + 1)` correctly handles
+    // month rollovers and DST shifts.
+    cursor.setDate(cursor.getDate() + 1);
   }
 
   return segments;
@@ -270,6 +256,10 @@ function InteractiveGanttRowInner({
 }: InteractiveGanttRowProps) {
   const [hovered, setHovered] = useState(false);
   const isSummary = task.is_summary || hasChildren;
+  // Milestone visual is driven SOLELY by the explicit `is_milestone`
+  // flag (toggled in the Task Details panel). A 0-duration task that
+  // is NOT marked as milestone is honored as a 0-duration regular
+  // task — do not auto-promote.
   const isMilestone = task.is_milestone;
 
   // ── Hooks before early return ──────────────────────────────
@@ -489,10 +479,9 @@ function InteractiveGanttRowInner({
   // ══════════════════════════════════════════════════════════
   if (isSummary) {
     // Thinner MS-Project–style summary bar. Client requested a leaner
-    // line — 3px main bar with proportionally smaller end-caps.
+    // line — 3px main beam with downward-pointing triangle end-caps
+    // (drawn inline below as CSS triangles).
     const SUMMARY_BAR_HEIGHT = 3;
-    const TICK_WIDTH = 2;
-    const TICK_HEIGHT = 7;
     const sy = barTopOffset + barHeight - SUMMARY_BAR_HEIGHT;
     const normalColor = "#2DBDB6";
     const solidColor = normalColor;
@@ -547,16 +536,21 @@ function InteractiveGanttRowInner({
               }}
             />
           ) : (
+            /* Non-working day in summary bar — render at the same
+               3-px beam height with reduced opacity so weekends read
+               as a visible faded section, not as a gap-with-thin-line
+               that disappears at small zoom levels. Matches the
+               older client-approved styling. */
             <div
               key={`summary-gap-${idx}`}
               className="absolute pointer-events-none"
               style={{
                 left: seg.relX,
-                top: sy + 1,
+                top: sy,
                 width: Math.max(seg.w, 1),
-                height: 1.5,
+                height: SUMMARY_BAR_HEIGHT,
                 background: solidColor,
-                opacity: 0.5,
+                opacity: 0.25,
                 borderRadius: 1,
               }}
             />
@@ -579,37 +573,42 @@ function InteractiveGanttRowInner({
           />
         )}
 
-        {/* Left bracket tick (downward) */}
+        {/* MS Project–style summary end-caps — small DOWN-pointing
+            triangles at each end of the beam, hanging below the bar
+            line. Drawn via CSS border-triangle technique:
+            left+right borders transparent, top border solid =
+            ▼ shape. Positioned so each triangle's top edge sits flush
+            with the beam's bottom. */}
         <div
-          className="absolute"
+          className="absolute pointer-events-none"
           style={{
             left: 0,
-            top: sy,
-            width: TICK_WIDTH,
-            height: TICK_HEIGHT,
-            background: solidColor,
-            borderRadius: "2px 2px 0 0",
+            top: sy + SUMMARY_BAR_HEIGHT,
+            width: 0,
+            height: 0,
+            borderLeft: "4px solid transparent",
+            borderRight: "4px solid transparent",
+            borderTop: `5px solid ${solidColor}`,
             opacity:
               hovered || isSelected
-                ? 0.95
-                : "var(--gantt-summary-opacity, 0.85)",
+                ? 1
+                : "var(--gantt-summary-opacity, 0.9)",
           }}
         />
-
-        {/* Right bracket tick (downward) */}
         <div
-          className="absolute"
+          className="absolute pointer-events-none"
           style={{
             right: 0,
-            top: sy,
-            width: TICK_WIDTH,
-            height: TICK_HEIGHT,
-            background: solidColor,
-            borderRadius: "2px 2px 0 0",
+            top: sy + SUMMARY_BAR_HEIGHT,
+            width: 0,
+            height: 0,
+            borderLeft: "4px solid transparent",
+            borderRight: "4px solid transparent",
+            borderTop: `5px solid ${solidColor}`,
             opacity:
               hovered || isSelected
-                ? 0.95
-                : "var(--gantt-summary-opacity, 0.85)",
+                ? 1
+                : "var(--gantt-summary-opacity, 0.9)",
           }}
         />
       </div>
@@ -628,14 +627,13 @@ function InteractiveGanttRowInner({
   const barColor = isInspection
     ? "var(--gantt-inspection, #F59E0B)"
     : "var(--gantt-bar, var(--brand-teal, #2DBDB6))";
-  const barHoverColor = isInspection
-    ? "var(--gantt-inspection-hover, #FBBF24)"
-    : "var(--gantt-bar-hover, var(--brand-teal-hover, #35D1C9))";
 
   const labelText = displayTaskName(task);
 
-  // Determine the fill color (resolved once, used across segments)
-  const fillColor = hovered && !isDragging ? barHoverColor : barColor;
+  // Client request: bar must stay bright at its full brand color
+  // regardless of hover state — no hover-variant swap that read as
+  // "dimming" on some monitors.
+  const fillColor = barColor;
   const barBoxShadow = isDragging
     ? "0 4px 16px rgba(0,0,0,0.3)"
     : isSelected
@@ -705,23 +703,31 @@ function InteractiveGanttRowInner({
               )}
             </div>
           ) : (
-            /* Non-working gap — render the bar as a thin line connecting
-               the working segments either side. Per client request the
-               bar should "skip" non-working days with just a connecting
-               line; we do this with a 1px line at the bar's vertical
-               midline plus a subtle dot at each end so the connection
-               reads cleanly even when the gap is one day wide. */
+            /* Non-working segment — MS Project–style "darker band"
+               that visibly breaks the bar at weekends / holidays.
+               Same height as the working segments so the bar reads as
+               one continuous timeline with shaded gaps, exactly like
+               the older client-approved version. */
             <div
               key={idx}
               className="absolute pointer-events-none"
               style={{
                 left: seg.relX,
-                top: Math.floor(barHeight / 2),
+                top: 0,
                 width: Math.max(seg.w, 1),
-                height: 1.5,
+                height: barHeight,
                 background: fillColor,
-                opacity: 0.55,
-                borderRadius: 1,
+                opacity: 0.22,
+                // Rounded corners only on the very first / very last
+                // segment so the bar's outer silhouette stays smooth.
+                borderRadius:
+                  idx === 0 && barSegments.length === 1
+                    ? 4
+                    : idx === 0
+                    ? "4px 0 0 4px"
+                    : idx === barSegments.length - 1
+                    ? "0 4px 4px 0"
+                    : 0,
               }}
             />
           )

@@ -14,6 +14,7 @@ import type { Calendar, Dependency, Schedule, Task, TimescaleLevel } from "@/typ
 import { computeWbs } from "@/lib/grid-helpers";
 import { getNonWorkingReason } from "@/lib/gantt/timescale";
 import {
+  computeEffectiveHoursPerDay,
   getWorkingWindows,
   isWorkingDay,
   type CalendarData,
@@ -226,11 +227,17 @@ function buildFlatRows(tasks: Task[]): Task[] {
 
 function toCalendarData(calendar: Calendar | null | undefined): CalendarData | null {
   if (!calendar) return null;
+  // Keep this in sync with services/recalc.service.ts → toCalendarData.
+  // The PDF export shades non-working days using the calendar; we want
+  // the same effective hours_per_day so anything that derives from it
+  // (e.g. tooltip durations) matches what the engine produced.
+  const stored = Number(calendar.hours_per_day);
+  const effective = computeEffectiveHoursPerDay(calendar.workweek, stored);
   return {
     workweek: calendar.workweek,
     holidays: calendar.holidays,
     exceptions: calendar.exceptions,
-    hours_per_day: calendar.hours_per_day,
+    hours_per_day: effective,
     timezone: calendar.timezone,
     allow_weekend_work: calendar.allow_weekend_work,
   };

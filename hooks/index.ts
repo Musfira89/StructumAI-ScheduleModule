@@ -157,12 +157,19 @@ export function nowIso() {
 }
 
 export function defaultWorkweek(): WorkWeek {
+  // BUG FIX: previously this was [["08:00","17:00"]] = 9 hours of
+  // window per day, but the default hours_per_day was 8. That mismatch
+  // meant "1d" (480 min) couldn't fit cleanly inside a 540-min window,
+  // so any task with a predecessor would spill into the next calendar
+  // day. Standard MS-Project pattern is two windows with a lunch break,
+  // totalling exactly 8 hours — matching hours_per_day=8 so "1d" =
+  // exactly one calendar working day.
   return {
-    mon: [["08:00", "17:00"]],
-    tue: [["08:00", "17:00"]],
-    wed: [["08:00", "17:00"]],
-    thu: [["08:00", "17:00"]],
-    fri: [["08:00", "17:00"]],
+    mon: [["08:00", "12:00"], ["13:00", "17:00"]],
+    tue: [["08:00", "12:00"], ["13:00", "17:00"]],
+    wed: [["08:00", "12:00"], ["13:00", "17:00"]],
+    thu: [["08:00", "12:00"], ["13:00", "17:00"]],
+    fri: [["08:00", "12:00"], ["13:00", "17:00"]],
     sat: [],
     sun: [],
   };

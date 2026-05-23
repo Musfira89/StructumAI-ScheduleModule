@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import { checkForCycles, parsePredecessorString } from "@/lib/scheduling";
+import { computeEffectiveHoursPerDay } from "@/lib/scheduling/calendar-resolver";
 import { tasksRepository } from "@/services/repositories/tasks.repository";
 import { dependenciesRepository } from "@/services/repositories/dependencies.repository";
 import { calendarsRepository } from "@/services/repositories/calendars.repository";
@@ -454,7 +455,13 @@ export async function exportSchedule(input: {
 async function resolveHoursPerDay(tenantId: string, projectId: string, fallback?: number) {
   if (fallback) return fallback;
   const calendar = await calendarsRepository.findDefault(tenantId, projectId);
-  return calendar?.hours_per_day ?? 8;
+  if (!calendar) return 8;
+  // Mirror the engine's derivation so import/export use the same "1d
+  // = one full calendar working day" semantics. Otherwise a "1d"
+  // duration written by the engine would round-trip as a different
+  // number of minutes after re-importing.
+  const stored = Number(calendar.hours_per_day);
+  return computeEffectiveHoursPerDay(calendar.workweek, stored || 8);
 }
 
 function rewritePredecessorString(input: string, sourceIdToNewDisplayId: Map<number, number>) {

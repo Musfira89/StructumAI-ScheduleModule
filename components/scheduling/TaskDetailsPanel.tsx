@@ -325,9 +325,116 @@ export function TaskDetailsPanel({
 
             {readonlyField("Start", formatDate(task.start_at))}
             {readonlyField("Finish", formatDate(task.finish_at))}
-            {readonlyField(
-              "Type",
-              task.is_milestone ? "Milestone" : task.is_summary ? "Summary" : "Normal"
+
+            {/* Type / Milestone control.
+                - Summary status is derived from having children and is
+                  not user-editable, so we just show it as a read-only
+                  badge in that case.
+                - For all other tasks, expose an interactive Milestone
+                  toggle so the user can flip is_milestone on or off
+                  for ANY task (per client request: "add an option to
+                  deactivate milestone"). Flipping ON zeroes the
+                  duration; flipping OFF restores a 1-workday default
+                  if duration was 0 so the bar doesn't disappear. */}
+            {task.is_summary ? (
+              readonlyField("Type", "Summary")
+            ) : (
+              fieldRow(
+                "Milestone",
+                <div
+                  className="flex items-center justify-between gap-3 rounded-md px-2 py-2"
+                  style={{
+                    background: "var(--bg-input, #3C3C42)",
+                    border: "1px solid var(--border-default, #3F3F46)",
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                      style={{
+                        background: task.is_milestone
+                          ? "rgba(236, 201, 75, 0.20)"
+                          : "rgba(113, 113, 122, 0.16)",
+                        color: task.is_milestone
+                          ? "var(--color-milestone, #ECC94B)"
+                          : "var(--text-tertiary, #71717A)",
+                      }}
+                    >
+                      <Diamond
+                        className="h-3.5 w-3.5"
+                        strokeWidth={2.5}
+                        fill={
+                          task.is_milestone
+                            ? "var(--color-milestone, #ECC94B)"
+                            : "transparent"
+                        }
+                      />
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className="truncate text-xs font-semibold"
+                        style={{ color: "var(--text-primary, #D4D4D8)" }}
+                      >
+                        {task.is_milestone
+                          ? "Milestone — zero duration"
+                          : "Regular task"}
+                      </div>
+                      <div
+                        className="truncate text-[11px]"
+                        style={{ color: "var(--text-tertiary, #71717A)" }}
+                      >
+                        {task.is_milestone
+                          ? "Renders as a diamond on the Gantt"
+                          : "Toggle on to mark as a milestone"}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={task.is_milestone}
+                    onClick={() => {
+                      // Flipping ON: force duration to 0 (spec: "Milestones
+                      // remain zero-duration and should not inflate into
+                      // ordinary bars").
+                      // Flipping OFF: if the user had a 0-duration task,
+                      // restore 1 workday so the bar reappears.
+                      if (task.is_milestone) {
+                        const restoreMins = Math.max(
+                          60,
+                          Math.round(hoursPerDay * 60)
+                        );
+                        onUpdateTask(task.task_uid, {
+                          is_milestone: false,
+                          ...(task.duration_minutes <= 0
+                            ? { duration_minutes: restoreMins }
+                            : {}),
+                        });
+                      } else {
+                        onUpdateTask(task.task_uid, {
+                          is_milestone: true,
+                          duration_minutes: 0,
+                        });
+                      }
+                    }}
+                    className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+                    style={{
+                      background: task.is_milestone
+                        ? "var(--color-milestone, #ECC94B)"
+                        : "var(--border-default, #3F3F46)",
+                    }}
+                  >
+                    <span
+                      className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform"
+                      style={{
+                        transform: task.is_milestone
+                          ? "translateX(18px)"
+                          : "translateX(2px)",
+                      }}
+                    />
+                  </button>
+                </div>
+              )
             )}
 
             {!task.is_summary && (
