@@ -62,13 +62,22 @@ function timeAgo(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   const diff = Date.now() - date.getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (diff < 0) return "Opened just now";
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return "Opened just now";
+  if (mins === 1) return "Opened 1 min ago";
+  if (mins < 60) return `Opened ${mins} min ago`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs === 1) return "Opened 1 hr ago";
+  if (hrs < 24) return `Opened ${hrs} hr ago`;
   const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
+  if (days === 1) return "Opened 1 day ago";
+  if (days < 30) return `Opened ${days} days ago`;
+  const months = Math.floor(days / 30);
+  if (months === 1) return "Opened 1 month ago";
+  if (months < 12) return `Opened ${months} months ago`;
+  const years = Math.floor(months / 12);
+  return years === 1 ? "Opened 1 year ago" : `Opened ${years} years ago`;
 }
 
 export default function ProjectSchedulesPage({ params }: PageProps) {

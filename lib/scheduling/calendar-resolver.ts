@@ -288,9 +288,24 @@ export function getWorkingMinutesBetween(
  *   that starts at the beginning of its day's window finishes at the
  *   end of the same window — no rollover, no surprise multi-day spans.
  *
- * Strategy: take the first non-empty weekday's windows (Mon first,
- * then Tue → Sun). If every day is empty, fall back to the supplied
- * default (typically the stored hours_per_day).
+ * Strategy (updated 2026-05-24 — P0 fix for duration drift):
+ *   1. Collect the working-minute totals for every weekday with a
+ *      non-empty window.
+ *   2. If the supplied `fallback` (the stored hours_per_day) is
+ *      consistent with the calendar — i.e. it matches any weekday's
+ *      hours OR fits within the max weekday's window — RETURN
+ *      `fallback`. This keeps existing schedules stable when only
+ *      one short weekday (e.g. half-day Friday) exists.
+ *   3. Otherwise return the MEDIAN of the weekday hours. Median is
+ *      more representative than "first day" (the old behaviour),
+ *      which produced 4h on a Mon-half-day / Tue–Fri-full-day
+ *      calendar and made every "1d" task render as two columns.
+ *   4. If no weekday has any working time at all, return fallback.
+ *
+ * This deliberately privileges the user's *stated* hours_per_day
+ * over a derived guess when the two are compatible — that's what
+ * the user typed when they set up the project, so it's the right
+ * unit for the Duration column.
  */
 export function computeEffectiveHoursPerDay(
   workweek: WorkWeek,
@@ -299,6 +314,7 @@ export function computeEffectiveHoursPerDay(
   const order: (keyof WorkWeek)[] = [
     "mon", "tue", "wed", "thu", "fri", "sat", "sun",
   ];
+  const dailyHours: number[] = [];
   for (const day of order) {
     const windows = workweek?.[day] ?? [];
     if (windows.length === 0) continue;
@@ -307,9 +323,23 @@ export function computeEffectiveHoursPerDay(
       const [eh, em] = end.split(":").map(Number);
       return acc + (eh * 60 + em) - (sh * 60 + sm);
     }, 0);
-    if (minutes > 0) return minutes / 60;
+    if (minutes > 0) dailyHours.push(minutes / 60);
   }
-  return fallback;
+  if (dailyHours.length === 0) return fallback;
+
+  const maxHours = Math.max(...dailyHours);
+  const fb = Number(fallback);
+  // Reuse stored value if it fits anywhere in the calendar.
+  if (Number.isFinite(fb) && fb > 0) {
+    if (dailyHours.some((h) => Math.abs(h - fb) < 0.01)) return fb;
+    if (fb <= maxHours + 0.01) return fb;
+  }
+  // Otherwise pick the median of weekday hours — stable middle ground.
+  const sorted = [...dailyHours].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
 }
 
 /**

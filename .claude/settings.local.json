@@ -1,7 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(python -c \"from pypdf import PdfReader; r=PdfReader\\(r'C:\\\\Users\\\\HP\\\\Downloads\\\\Structum_Scheduling_Module_Core_Value_Specification.pdf'\\); [print\\(f'--- PAGE {i+1} ---\\\\n'+p.extract_text\\(\\)\\) for i,p in enumerate\\(r.pages\\)]\")"
-    ]
-  }
-}

@@ -40,6 +40,7 @@ import {
   MoreHorizontal,
   Plus,
   Redo2,
+  RefreshCw,
   Search,
   Trash2,
   Undo2,
@@ -89,6 +90,7 @@ import {
 import { useGanttInteraction } from "@/hooks/useGanttInteraction";
 import { getConstructionFieldValue } from "@/lib/construction-fields";
 import { parseDuration, parseGridDate } from "@/lib/grid-helpers";
+import { computeEffectiveHoursPerDay } from "@/lib/scheduling/calendar-resolver";
 import { BUILT_IN_VIEWS, getBuiltInView, getBuiltInViewOrDefault } from "@/lib/scheduling/view-presets";
 
 // Grid components
@@ -650,8 +652,21 @@ export function SchedulingWorkspace({
     }
     return calendar ?? calendars[0] ?? null;
   }, [schedule?.default_calendar_id, calendarsById, calendar, calendars]);
-  const effectiveHoursPerDay =
-    effectiveDefaultCalendar?.hours_per_day ?? hoursPerDay;
+  // P0 BUG FIX (2026-05-24): never trust the calendar row's stored
+  // `hours_per_day` blindly — it can disagree with the workweek windows
+  // (e.g. Mon=08:00–12:00 stored alongside hours_per_day=8). Derive
+  // the effective value from the workweek so the grid's Duration cell
+  // parser/formatter agrees with the scheduling engine's recalc math.
+  // The page-level prop is now only a last-resort fallback.
+  const effectiveHoursPerDay = useMemo(() => {
+    if (effectiveDefaultCalendar?.workweek) {
+      return computeEffectiveHoursPerDay(
+        effectiveDefaultCalendar.workweek,
+        Number(effectiveDefaultCalendar.hours_per_day) || hoursPerDay || 8
+      );
+    }
+    return hoursPerDay || 8;
+  }, [effectiveDefaultCalendar, hoursPerDay]);
   const thresholdDays = Math.round(
     (schedule?.critical_threshold ?? 0) / (effectiveHoursPerDay * 60)
   );
@@ -4625,6 +4640,35 @@ export function SchedulingWorkspace({
             title="Calendar Manager"
           >
             <CalendarDays className="h-4 w-4" />
+          </button>
+          {/* Recalculate Schedule — re-runs the full forward/backward
+              pass and refreshes every task's start_at / finish_at from
+              the current calendar + dependency graph. Useful after a
+              calendar change (e.g. fixing hours-per-day mismatch on an
+              older schedule that still has stale stored dates). */}
+          <button
+            type="button"
+            onClick={() => {
+              if (recalculateMutation.isPending) return;
+              const promise = recalculateMutation.mutateAsync();
+              toast.promise(promise, {
+                loading: "Recalculating schedule…",
+                success: "Schedule recalculated",
+                error: (err) =>
+                  `Recalculation failed: ${
+                    err instanceof Error ? err.message : "unknown error"
+                  }`,
+              });
+            }}
+            disabled={recalculateMutation.isPending}
+            className="scheduler-rail-button"
+            title="Recalculate Schedule — refresh start/finish dates from the current calendar"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${
+                recalculateMutation.isPending ? "animate-spin" : ""
+              }`}
+            />
           </button>
           <button
             type="button"

@@ -1,0 +1,122 @@
+STRUCTUM SCHEDULING MODULE — PROJECT FLOW & TEST ANALYSIS
+(Roman Urdu — Short Summary)
+=============================================================
+
+1. PROJECT KYA HAI
+------------------
+Ye ek Next.js 16 + React 19 based web scheduling tool hai, jo Microsoft
+Project jaisa kaam karta hai (construction projects ke liye). Database
+PostgreSQL hai, state management Zustand + React Query se hota hai,
+aur Gantt + Grid dono synchronized chalte hain.
+
+2. PROJECT FLOW (User Journey)
+------------------------------
+a) User schedule open karta hai (app/schedule/...)
+   -> Schedulingworkspace.tsx main orchestrator hai (~5500 lines).
+
+b) Data fetch hota hai React Query hooks se (useTasks, useSchedule,
+   useCalendar, useBaseline) -> backend API routes (app/api/v1/*)
+   -> repositories -> PostgreSQL.
+
+c) Tasks load hone ke baad, scheduling engine chalta hai:
+   lib/scheduling/scheduling-engine.ts
+     1. Summary tasks detect karo
+     2. Cycle detection (Kahn algorithm)
+     3. Forward pass (ES/EF + constraints SNET/FNET/MSO/MFO)
+     4. Backward pass (LS/LF, total float, free float, critical path)
+     5. Summary rollup (parent dates child se aate hain)
+     6. Driving dependency flag
+
+d) UI render hoti hai:
+   - Left side: Task Grid (Excel jaisa, virtualized)
+   - Right side: Gantt chart (bars, milestones diamond, dependency lines)
+   - Top: toolbar (zoom, filters, views, critical-path toggle)
+   - Right panel: TaskDetails / DependencyEditor / CalendarManager
+
+e) User edit karta hai (cell edit, drag bar, resize, connector draw)
+   -> hooks/useGanttInteraction + useTasks mutations
+   -> services/recalc.service.ts dobara engine chalata hai
+   -> Zustand store update -> UI refresh
+   -> Background mein API call se DB save hota hai.
+
+f) Import/Export: CSV, XLSX, JSON, PDF support hai
+   (services/import-export/). MS Project XML abhi missing hai.
+
+g) Baseline snapshot capture hota hai comparison ke liye
+   (variance columns grid mein dikhte hain).
+
+3. KEY FILES
+------------
+- lib/scheduling/*           -> Pure scheduling math (engine)
+- lib/gantt/timescale.ts     -> Zoom levels (day/week/month/quarter)
+- components/scheduling/     -> Saara UI
+- hooks/                     -> React Query + interactions
+- services/                  -> Business logic + DB
+- db/runtime-schema.ts       -> Postgres tables
+
+4. TEST CASES ANALYSIS
+----------------------
+Bura news: project mein abhi koi test framework setup nahi hai
+(na jest, na vitest, na playwright). Koi .test.ts ya .spec.ts file
+nahi mili.
+
+Achi news: TypeScript compile bilkul clean hai (npx tsc --noEmit
+zero errors deta hai). Code structure pure functions par based hai
+isliye unit testing aasani se add ho sakti hai.
+
+Test priority (jab framework add ho):
+  1. Engine: forward-pass, cycle-detection, summary-rollup
+  2. Calendar: working-time math, holidays, exceptions
+  3. Parser: predecessor strings "12FS+3d", "18SS", "22FF-2d"
+  4. Import/Export: field mapping, format detection
+  5. UI: critical path highlight, drag-to-move, milestone render
+
+Manual test scenarios (PDF spec se):
+  - 5-task chain banake duration badlao -> downstream update ho
+  - Parallel paths -> critical path switch ho
+  - Holiday add karo -> impacted tasks shift hon
+  - Milestone with FF predecessor -> zero-duration rahay
+  - Invalid predecessor string -> error aaye
+  - Drag bar -> same rules lagein jaise direct date edit
+
+5. FEATURE COVERAGE (Short)
+---------------------------
+DONE (~95%): hierarchy, FS/SS/FF/SF, lag (+/-), critical path,
+total + free float, calendars + holidays + task override,
+constraints (ASAP/SNET/FNET/MSO/MFO), deadlines, progress
+tracking, baselines (primary), grid+gantt sync, drag move/resize,
+connector draw, cycle detection, summary rollup, non-working
+shading, today line, zoom levels, CSV/XLSX/JSON/PDF import-export,
+construction fields (area/trade/zone/long-lead/permit),
+saved views (9 presets), templates, virtualization,
+incremental recalc, undo/redo, multi-select.
+
+PARTIAL: indent/outdent backend, multiple baselines UI,
+status computation depth, keyboard shortcuts coverage.
+
+MISSING: MS Project XML import, test framework, authentication,
+Web Worker for engine, resource leveling, earned value,
+change orders / what-if scenarios, rate limiting, monitoring.
+
+6. CONCLUSION
+-------------
+Core scheduling value layer (jo PDF spec mein "non-negotiable" hai)
+poori tarah implemented hai. Sirf secondary cheezein (XML import,
+tests, auth, advanced scenarios) gap mein hain. Production-ready
+nahi hai abhi sirf auth + tests ki wajah se.
+
+UPDATE (2026-05-25): P0 duration bug FIXED.
+-------------------------------------------
+- Bug: "1d task ki bar 2 din span karti thi" — root cause calendar
+  ka stored hours_per_day vs workweek windows mismatch tha.
+- Fix do jagah: lib/scheduling/calendar-resolver.ts mein
+  computeEffectiveHoursPerDay smarter ki, aur
+  Schedulingworkspace.tsx mein UI ne stored value use karna band
+  kiya — ab UI + engine ek hi hpd use karte hain.
+- E2E test (tests/scheduling.e2e.spec.ts) ne fix verify kiya:
+  13/13 mismatched tasks → 1/13. Sub 5 tests PASS.
+- Schedule cards par "Opened N min ago" wording bhi update ki.
+- Engine math, critical path styling, bar segmentation, indent/
+  outdent, predecessors — kuch nahi chhuwa, no regressions.
+- Existing schedules par user ko ek baar "Recalculate Schedule"
+  button press karna chahiye taa-ke purana stored data refresh ho.

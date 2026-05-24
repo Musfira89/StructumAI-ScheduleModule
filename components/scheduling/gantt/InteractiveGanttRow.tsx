@@ -346,10 +346,24 @@ function InteractiveGanttRowInner({
   // real elapsed time, which rounds DOWN to 1 day).
   const finishOffsetDays =
     (finishDate.getTime() - startDay.getTime()) / MS_PER_DAY;
-  const visualDays = Math.max(1, Math.ceil(finishOffsetDays));
+  // BUG FIX (client report: "Plumbing Wall (Inspection) i set 0d but it
+  // still shows 1 day in the chart"): for a true zero-duration task
+  // that's NOT marked as a milestone we previously forced visualDays
+  // to a minimum of 1, painting a full-day bar. Now we honour the
+  // zero duration — the bar collapses to a slim vertical marker
+  // (NARROW_MARKER_PX) at the start position. Tasks with any positive
+  // duration still get the 1-column floor so a 1d bar reads as a
+  // single column.
+  const NARROW_MARKER_PX = 6;
+  const isZeroDuration = task.duration_minutes === 0 && !task.is_milestone;
+  const visualDays = isZeroDuration
+    ? 0
+    : Math.max(1, Math.ceil(finishOffsetDays));
 
   let barLeft = dateToX(startDay, dateRange.refStart, pxPerDay);
-  let barWidth = Math.max(visualDays * pxPerDay, 2);
+  let barWidth = isZeroDuration
+    ? NARROW_MARKER_PX
+    : Math.max(visualDays * pxPerDay, 2);
   // For move-mode drag we keep barLeft at its original value and apply
   // the offset via CSS transform instead. transform is GPU-composited —
   // it skips layout, so the bar tracks the cursor with zero lag.
@@ -383,13 +397,19 @@ function InteractiveGanttRowInner({
     isCritical ? "⚠ Critical Path" : null,
   ].filter(Boolean).join("\n");
 
-  const barSegments = buildBarSegments(
-    startDate,
-    finishDate,
-    pxPerDay,
-    calendarData,
-    task
-  );
+  // For zero-duration non-milestone tasks the bar collapses to a slim
+  // marker — there are no per-day segments to draw (and rendering one
+  // would visually overflow the narrow marker width). The fallback
+  // render path below paints a single solid block instead.
+  const barSegments = isZeroDuration
+    ? null
+    : buildBarSegments(
+        startDate,
+        finishDate,
+        pxPerDay,
+        calendarData,
+        task
+      );
 
   // ══════════════════════════════════════════════════════════
   // MILESTONE — Diamond shape
@@ -536,23 +556,14 @@ function InteractiveGanttRowInner({
               }}
             />
           ) : (
-            /* Non-working day in summary bar — render at the same
-               3-px beam height with reduced opacity so weekends read
-               as a visible faded section, not as a gap-with-thin-line
-               that disappears at small zoom levels. Matches the
-               older client-approved styling. */
-            <div
+            /* Non-working day in summary bar — TRUE GAP. Client
+               wanted the older MS-Project break-across-weekends look
+               on summaries too. Render nothing so the beam visibly
+               splits at weekends and holidays. */
+            <span
               key={`summary-gap-${idx}`}
-              className="absolute pointer-events-none"
-              style={{
-                left: seg.relX,
-                top: sy,
-                width: Math.max(seg.w, 1),
-                height: SUMMARY_BAR_HEIGHT,
-                background: solidColor,
-                opacity: 0.25,
-                borderRadius: 1,
-              }}
+              aria-hidden
+              style={{ display: "none" }}
             />
           )
         )}
@@ -658,10 +669,23 @@ function InteractiveGanttRowInner({
       onMouseLeave={() => setHovered(false)}
       title={tooltip}
     >
-      {/* ── Segmented bar (working day gaps) ─────────────────── */}
+      {/* ── Segmented bar (working day gaps) ───────────────────
+          Non-working segments are now true transparent gaps, so each
+          working segment needs to look like its own self-contained
+          chunk — round the corner on its OUTER edges (the edge that
+          touches either the bar's boundary or a non-working gap).  */}
       {barSegments ? (
-        barSegments.map((seg, idx) =>
-          seg.isWorking ? (
+        barSegments.map((seg, idx) => {
+          const prev = barSegments[idx - 1];
+          const next = barSegments[idx + 1];
+          // A working segment's left edge is "outer" if it's the very
+          // first segment OR the previous segment is a gap.
+          const leftOuter = idx === 0 || (prev && !prev.isWorking);
+          // Same for the right edge.
+          const rightOuter =
+            idx === barSegments.length - 1 || (next && !next.isWorking);
+
+          return seg.isWorking ? (
             /* Working segment — solid filled bar */
             <div
               key={idx}
@@ -673,11 +697,11 @@ function InteractiveGanttRowInner({
                 height: barHeight,
                 background: fillColor,
                 borderRadius:
-                  idx === 0 && barSegments[barSegments.length - 1] === seg
-                    ? 4 // only segment
-                    : idx === 0
+                  leftOuter && rightOuter
+                    ? 4
+                    : leftOuter
                     ? "4px 0 0 4px"
-                    : idx === barSegments.length - 1
+                    : rightOuter
                     ? "0 4px 4px 0"
                     : 0,
                 boxShadow: idx === 0 ? barBoxShadow : "none",
@@ -703,35 +727,16 @@ function InteractiveGanttRowInner({
               )}
             </div>
           ) : (
-            /* Non-working segment — MS Project–style "darker band"
-               that visibly breaks the bar at weekends / holidays.
-               Same height as the working segments so the bar reads as
-               one continuous timeline with shaded gaps, exactly like
-               the older client-approved version. */
-            <div
-              key={idx}
-              className="absolute pointer-events-none"
-              style={{
-                left: seg.relX,
-                top: 0,
-                width: Math.max(seg.w, 1),
-                height: barHeight,
-                background: fillColor,
-                opacity: 0.22,
-                // Rounded corners only on the very first / very last
-                // segment so the bar's outer silhouette stays smooth.
-                borderRadius:
-                  idx === 0 && barSegments.length === 1
-                    ? 4
-                    : idx === 0
-                    ? "4px 0 0 4px"
-                    : idx === barSegments.length - 1
-                    ? "0 4px 4px 0"
-                    : 0,
-              }}
-            />
-          )
-        )
+            /* Non-working segment — TRUE GAP (transparent, no fill).
+               Client confirmed they want the older MS-Project look
+               where bars visibly break across weekends and holidays
+               rather than the dim-band style. We render nothing here
+               (just the empty key) so each working segment to the
+               left / right becomes its own visually distinct chunk
+               with its own rounded ends. */
+            <span key={idx} aria-hidden style={{ display: "none" }} />
+          );
+        })
       ) : (
         /* ── Single continuous bar (no gaps needed) ──────────── */
         <div
