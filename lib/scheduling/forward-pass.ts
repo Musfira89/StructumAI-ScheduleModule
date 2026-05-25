@@ -19,6 +19,7 @@ import {
   addWorkingMinutes,
   snapToWorkingStart,
   snapToWorkingEnd,
+  snapForwardToWindowStart,
   toMinutes,
   type CalendarData,
 } from "./calendar-resolver";
@@ -312,7 +313,31 @@ export function forwardPassFull(input: ForwardPassInput): ForwardPassResult {
       taskCalendar
     );
 
-    es = snapToWorkingStart(es, taskCalendar);
+    // ── Step 3: Snap to a clean window boundary ───────────────
+    //
+    // BUG FIX (2026-05-25, "1d shows as 2d"):
+    //   When a predecessor finishes mid-window (e.g. noon), the
+    //   successor was inheriting that mid-window start and spilling
+    //   the rest of its work into the next day. Result: a "1d" task
+    //   visually spanned two calendar columns.
+    //
+    //   We now snap dependency-driven starts FORWARD to the next
+    //   working window's beginning, so each task starts on a clean
+    //   morning boundary and a 1-day task fits in one column.
+    //
+    //   Exceptions:
+    //     - Milestones (duration 0) MUST sit exactly at their driven
+    //       moment — they represent an instant, not a workday.
+    //     - Tasks with a hard MSO/MFO constraint MUST honour the
+    //       user's explicit pin; we only snap when ASAP/SNET/FNET
+    //       left the date mid-window OR there was no constraint.
+    const ct = task.constraint_type as ConstraintType | undefined;
+    const isHardPin = ct === "MSO" || ct === "MFO";
+    if (durationMin > 0 && !isHardPin && preds.length > 0) {
+      es = snapForwardToWindowStart(es, taskCalendar);
+    } else {
+      es = snapToWorkingStart(es, taskCalendar);
+    }
 
     const ef = durationMin === 0
       ? new Date(es)

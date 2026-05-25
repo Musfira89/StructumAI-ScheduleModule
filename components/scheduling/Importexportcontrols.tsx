@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
@@ -555,7 +556,7 @@ export function ImportExportControls({
   ──────────────────────────────────────────────────────────────────────── */
   return (
     <div className="flex items-center gap-1.5">
-      {pdfPreview && (
+      {pdfPreview && typeof document !== "undefined" && createPortal(
         <div
           className="fixed inset-0 z-[10002] flex items-center justify-center p-4"
           style={{ background: "rgba(10, 14, 18, 0.82)", backdropFilter: "blur(6px)" }}
@@ -665,9 +666,9 @@ export function ImportExportControls({
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
 
-      {exportDialogOpen && (
+      {exportDialogOpen && typeof document !== "undefined" && createPortal(
         <div
           className="fixed inset-0 z-[10001] flex items-center justify-center p-4"
           style={{ background: "rgba(10, 14, 18, 0.8)", backdropFilter: "blur(6px)" }}
@@ -1057,13 +1058,13 @@ export function ImportExportControls({
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
 
       {/* ── Children-confirm dialog ──
           Appears when the user picks "Selected task" scope on a parent
           row. Two clear choices: just this row, or this row + every
           descendant. */}
-      {pendingChildrenExport && (
+      {pendingChildrenExport && typeof document !== "undefined" && createPortal(
         <div
           className="fixed inset-0 z-[10001] flex items-center justify-center p-4"
           style={{ background: "rgba(10, 14, 18, 0.78)", backdropFilter: "blur(4px)" }}
@@ -1157,7 +1158,7 @@ export function ImportExportControls({
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
 
       {/* ── Import button ── */}
       <button
@@ -1189,9 +1190,9 @@ export function ImportExportControls({
       {/* ════════════════════════════════════════════════════════════════════
           IMPORT WIZARD DIALOG
       ════════════════════════════════════════════════════════════════════ */}
-      {wizardOpen && (
+      {wizardOpen && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[10001] flex items-center justify-center p-4"
           style={{ background: "rgba(10, 14, 18, 0.85)", backdropFilter: "blur(4px)" }}
         >
           <div
@@ -1623,7 +1624,7 @@ export function ImportExportControls({
             </div>
           </div>
         </div>
-      )}
+      , document.body)}
     </div>
   );
 }

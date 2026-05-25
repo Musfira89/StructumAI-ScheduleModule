@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import api from "@/lib/api-client";
 import { useDependencyStore } from "@/lib/stores/dependency-store";
 import { useTaskStore } from "@/lib/stores/task-store";
+import { useUIStore } from "@/lib/stores/ui-store";
 import type { Dependency, Task, TaskCreate, TaskUpdate } from "@/types";
 
 interface Envelope<T> {
@@ -202,6 +203,17 @@ export function useUpdateTask(projectId: string, scheduleId: string) {
       }
       applyTaskPatches(queryClient, projectId, scheduleId, data.patches);
       setDependenciesCache(queryClient, projectId, scheduleId, data.dependencies);
+      // Flash the rows whose dates the engine just moved so the user
+      // can SEE what changed. Excludes the row the user typed in —
+      // they already know that one changed. (~1.2s pulse, auto-clear.)
+      if (data.patches?.length) {
+        const otherUids = data.patches
+          .map((p) => p.task_uid)
+          .filter((uid) => uid !== variables.taskUid);
+        if (otherUids.length > 0) {
+          useUIStore.getState().markRecentlyChanged(otherUids);
+        }
+      }
       if (Object.prototype.hasOwnProperty.call(variables.patch, "parent_id")) {
         void queryClient.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
         void queryClient.invalidateQueries({

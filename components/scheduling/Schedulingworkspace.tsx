@@ -26,6 +26,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import dynamic from "next/dynamic";
+import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowUpDown,
@@ -91,6 +92,8 @@ import { useGanttInteraction } from "@/hooks/useGanttInteraction";
 import { getConstructionFieldValue } from "@/lib/construction-fields";
 import { parseDuration, parseGridDate } from "@/lib/grid-helpers";
 import { computeEffectiveHoursPerDay } from "@/lib/scheduling/calendar-resolver";
+import { ScheduleHealthBadge } from "./ScheduleHealthBadge";
+import { CommandPalette, type PaletteCommand } from "./CommandPalette";
 import { BUILT_IN_VIEWS, getBuiltInView, getBuiltInViewOrDefault } from "@/lib/scheduling/view-presets";
 
 // Grid components
@@ -608,6 +611,7 @@ export function SchedulingWorkspace({
     onResult: (uids: string[]) => void;
   } | null>(null);
   const [shortcutPanelOpen, setShortcutPanelOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [showBaseline, setShowBaseline] = useState(false);
   const [activeSidePanel, setActiveSidePanel] = useState<SidePanelTab>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -672,6 +676,7 @@ export function SchedulingWorkspace({
   );
   const [thresholdInput, setThresholdInput] = useState(String(thresholdDays));
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuPopoverRef = useRef<HTMLDivElement | null>(null);
   const flagsMenuRef = useRef<HTMLDivElement | null>(null);
   const savedViews = savedViewsQuery.data ?? [];
   const hiddenBuiltInViewIds = useMemo(() => {
@@ -759,10 +764,43 @@ export function SchedulingWorkspace({
     return () => window.removeEventListener("keydown", handleKey);
   }, [shortcutPanelOpen]);
 
+  // Press "?" anywhere (outside an input) to open the shortcuts
+  // cheat-sheet. Standard SaaS pattern (Linear, GitHub, Notion).
+  // Press Cmd-K / Ctrl-K to open the Command Palette (works inside
+  // cells too — power users hit this constantly).
+  useEffect(() => {
+    const handleGlobalKey = (event: KeyboardEvent) => {
+      // Cmd-K / Ctrl-K — always opens the palette, even mid-edit.
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (event.key !== "?") return;
+      const target = event.target as HTMLElement | null;
+      // Don't hijack ? when the user is typing into a cell/field.
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setShortcutPanelOpen(true);
+    };
+    window.addEventListener("keydown", handleGlobalKey);
+    return () => window.removeEventListener("keydown", handleGlobalKey);
+  }, []);
+
   useEffect(() => {
     if (!moreMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
-      if (!moreMenuRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const insideTrigger = moreMenuRef.current?.contains(target);
+      const insidePopover = moreMenuPopoverRef.current?.contains(target);
+      if (!insideTrigger && !insidePopover) {
         setMoreMenuOpen(false);
       }
     };
@@ -3636,56 +3674,50 @@ export function SchedulingWorkspace({
 
             <div className="scheduler-separator" />
 
-            <div className="scheduler-toolbar-cluster">
-              <button
-                type="button"
-                onClick={() => reorderByDateMutation.mutate()}
-                disabled={reorderByDateMutation.isPending || tasks.length === 0}
-                className="scheduler-toolbar-btn"
-                title="Reorder all tasks chronologically by start date, respecting hierarchy"
-              >
-                <ArrowUpDown className="h-3.5 w-3.5" />
-                <span>Sort by Date</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleUndoClick}
+              disabled={undoCount === 0}
+              className="scheduler-icon-btn"
+              title="Undo (Ctrl+Z)"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedoClick}
+              disabled={redoCount === 0}
+              className="scheduler-icon-btn"
+              title="Redo (Ctrl+Y)"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
 
             <div className="scheduler-separator" />
 
-            <div className="scheduler-toolbar-cluster">
-              <button
-                type="button"
-                onClick={handleUndoClick}
-                disabled={undoCount === 0}
-                className="scheduler-toolbar-btn"
-                title="Undo (Ctrl+Z)"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-                <span>Undo</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRedoClick}
-                disabled={redoCount === 0}
-                className="scheduler-toolbar-btn"
-                title="Redo (Ctrl+Y)"
-              >
-                <Redo2 className="h-3.5 w-3.5" />
-                <span>Redo</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => reorderByDateMutation.mutate()}
+              disabled={reorderByDateMutation.isPending || tasks.length === 0}
+              className="scheduler-icon-btn"
+              title="Sort tasks by start date"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           <div className="scheduler-toolbar-zone scheduler-toolbar-zone-center">
-            <div className="scheduler-toolbar-cluster">
+            <div className="scheduler-segment-control">
               {(["day", "week", "month", "quarter"] as TimescaleLevel[]).map(
                 (level) => (
                   <button
                     key={level}
                     type="button"
                     onClick={() => setTimescale(level)}
-                    className={`scheduler-toolbar-btn ${
-                      timescale === level ? "scheduler-btn-active" : ""
+                    className={`scheduler-segment-btn ${
+                      timescale === level ? "seg-active" : ""
                     }`}
+                    title={`${level.charAt(0).toUpperCase() + level.slice(1)} view`}
                   >
                     {level.charAt(0).toUpperCase() + level.slice(1)}
                   </button>
@@ -3695,94 +3727,113 @@ export function SchedulingWorkspace({
 
             <div className="scheduler-separator" />
 
-            <div className="scheduler-toolbar-cluster">
-              <button
-                type="button"
-                onClick={toggleCriticalPath}
-                className={`scheduler-toolbar-btn ${
-                  showCriticalPath ? "scheduler-btn-critical" : ""
-                }`}
-                title="Toggle critical path highlighting"
-              >
-                Critical Path
-              </button>
-              <button
-                type="button"
-                onClick={toggleCriticalOnly}
-                className={`scheduler-toolbar-btn ${
-                  showCriticalOnly ? "scheduler-btn-active" : ""
-                }`}
-                title="Show only critical tasks and their summary parents"
-              >
-                Critical Only
-              </button>
-              <label
-                className="scheduler-toolbar-field"
-                title="Critical threshold in working days"
-              >
-                <span className="scheduler-subtle">Threshold</span>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={thresholdInput}
-                  onChange={(e) => setThresholdInput(e.target.value)}
-                  onBlur={commitCriticalThreshold}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  className="scheduler-toolbar-number"
-                />
-                <span className="scheduler-subtle">d</span>
-              </label>
-            </div>
+            <button
+              type="button"
+              onClick={toggleCriticalPath}
+              className={`scheduler-toolbar-btn scheduler-toolbar-btn-compact ${
+                showCriticalPath ? "scheduler-btn-critical" : ""
+              }`}
+              title="Toggle critical path highlighting"
+            >
+              Critical Path
+            </button>
+            <button
+              type="button"
+              onClick={toggleCriticalOnly}
+              className={`scheduler-toolbar-btn scheduler-toolbar-btn-compact ${
+                showCriticalOnly ? "scheduler-btn-active" : ""
+              }`}
+              title="Show only critical tasks and their summary parents"
+            >
+              CP Only
+            </button>
+            <label
+              className="scheduler-toolbar-field"
+              title="Critical threshold in working days"
+            >
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(e.target.value)}
+                onBlur={commitCriticalThreshold}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className="scheduler-toolbar-number"
+              />
+              <span className="scheduler-subtle">d float</span>
+            </label>
 
             <div className="scheduler-separator" />
 
             <button
               type="button"
               onClick={scrollToToday}
-              className="scheduler-toolbar-btn"
+              className="scheduler-toolbar-btn scheduler-toolbar-btn-compact"
               title="Scroll Gantt to today"
             >
               Today
             </button>
 
+            <div className="scheduler-separator" />
+
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="scheduler-icon-btn"
+              title="Command palette (Ctrl+K)"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={() => setShortcutPanelOpen(true)}
-              className="scheduler-toolbar-btn"
-              title="Keyboard commands and Gantt navigation"
+              className="scheduler-icon-btn"
+              title="Keyboard shortcuts"
             >
               <Keyboard className="h-3.5 w-3.5" />
-              <span>Shortcuts</span>
             </button>
 
             <div ref={moreMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setMoreMenuOpen((value) => !value)}
-                className={`scheduler-toolbar-btn ${
-                  moreMenuOpen ? "scheduler-btn-active" : ""
+                className={`scheduler-icon-btn ${
+                  moreMenuOpen ? "sched-icon-active" : ""
                 }`}
-                title="More scheduling actions"
+                title="More actions"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
-                <span>More</span>
               </button>
 
-              {moreMenuOpen && (
+              {moreMenuOpen && typeof document !== "undefined" && createPortal((() => {
+                const rect = moreMenuRef.current?.getBoundingClientRect();
+                const POPOVER_W = 220;
+                const topPos = (rect?.bottom ?? 0) + 6;
+                const rightFromEdge = window.innerWidth - (rect?.right ?? 0);
+                const safeRight = Math.max(8, rightFromEdge);
+                const popoverLeft = window.innerWidth - safeRight - POPOVER_W;
+                const adjustedRight =
+                  popoverLeft < 8
+                    ? Math.max(8, window.innerWidth - 8 - POPOVER_W)
+                    : safeRight;
+                return (
                 <div
-                  className="scheduler-popover fixed z-[9999] w-[220px]"
+                  ref={moreMenuPopoverRef}
+                  className="scheduler-popover"
                   style={{
-                    top:
-                      (moreMenuRef.current?.getBoundingClientRect().bottom ??
-                        0) + 6,
-                    right:
-                      window.innerWidth -
-                      (moreMenuRef.current?.getBoundingClientRect().right ?? 0),
+                    position: "fixed",
+                    top: topPos,
+                    right: adjustedRight,
+                    width: POPOVER_W,
+                    zIndex: 9999,
+                    maxHeight: `calc(100vh - ${topPos + 16}px)`,
+                    overflowY: "auto",
                   }}
                 >
                   <button
@@ -3835,11 +3886,13 @@ export function SchedulingWorkspace({
                     Save as Template
                   </button>
                 </div>
-              )}
+                );
+              })(), document.body)}
             </div>
           </div>
 
           <div className="scheduler-toolbar-zone justify-end">
+            <ScheduleHealthBadge tasks={tasks} />
             <span
               className={`scheduler-status-indicator ${
                 saveStatus === "saving"
@@ -4897,6 +4950,155 @@ export function SchedulingWorkspace({
       {shortcutPanelOpen && (
         <KeyboardCommandsPanel onClose={() => setShortcutPanelOpen(false)} />
       )}
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        commands={[
+          // ── Navigation ─────────────────────────────────────
+          {
+            id: "scroll-to-today",
+            title: "Scroll Gantt to today",
+            category: "Navigation",
+            shortcut: "T",
+            keywords: ["now", "current"],
+            run: scrollToToday,
+          },
+          {
+            id: "show-shortcuts",
+            title: "Show keyboard shortcuts",
+            category: "Navigation",
+            shortcut: "?",
+            keywords: ["help", "keys", "cheatsheet"],
+            run: () => setShortcutPanelOpen(true),
+          },
+          // ── Display ────────────────────────────────────────
+          {
+            id: "zoom-day",
+            title: "Zoom — Day",
+            category: "Display",
+            keywords: ["timescale", "view"],
+            run: () => setTimescale("day"),
+          },
+          {
+            id: "zoom-week",
+            title: "Zoom — Week",
+            category: "Display",
+            keywords: ["timescale", "view"],
+            run: () => setTimescale("week"),
+          },
+          {
+            id: "zoom-month",
+            title: "Zoom — Month",
+            category: "Display",
+            keywords: ["timescale", "view"],
+            run: () => setTimescale("month"),
+          },
+          {
+            id: "zoom-quarter",
+            title: "Zoom — Quarter",
+            category: "Display",
+            keywords: ["timescale", "view"],
+            run: () => setTimescale("quarter"),
+          },
+          {
+            id: "toggle-critical-path",
+            title: showCriticalPath
+              ? "Hide critical path"
+              : "Show critical path",
+            category: "Display",
+            keywords: ["red", "cpm"],
+            run: () => toggleCriticalPath(),
+          },
+          {
+            id: "toggle-critical-only",
+            title: showCriticalOnly
+              ? "Show all tasks"
+              : "Show critical tasks only",
+            category: "Display",
+            keywords: ["filter", "cpm"],
+            run: () => toggleCriticalOnly(),
+          },
+          {
+            id: "toggle-today-line",
+            title: showTodayLine ? "Hide today line" : "Show today line",
+            category: "Display",
+            keywords: ["now", "indicator"],
+            run: () => toggleTodayLine(),
+          },
+          {
+            id: "toggle-details-panel",
+            title: detailsPanelOpen
+              ? "Close task details panel"
+              : "Open task details panel",
+            category: "Display",
+            keywords: ["right side", "inspector"],
+            run: () => openSidePanel("details"),
+          },
+          // ── Schedule ───────────────────────────────────────
+          {
+            id: "recalculate",
+            title: "Recalculate schedule",
+            category: "Schedule",
+            hint: "Refresh dates from current calendar + dependency graph",
+            keywords: ["refresh", "redo", "rerun"],
+            run: () => recalculateMutation.mutate(),
+            disabled: recalculateMutation.isPending,
+          },
+          {
+            id: "save-baseline",
+            title: "Save baseline",
+            category: "Schedule",
+            hint: "Snapshot current dates for variance tracking",
+            keywords: ["snapshot", "freeze"],
+            run: () => saveBaselineMutation.mutate(),
+            disabled:
+              saveBaselineMutation.isPending || tasks.length === 0,
+          },
+          {
+            id: "toggle-baseline",
+            title: showBaseline ? "Hide baseline" : "Show baseline",
+            category: "Schedule",
+            keywords: ["variance"],
+            run: () => setShowBaseline((v) => !v),
+            disabled: !baselineSnapshot,
+          },
+          // ── Edit ───────────────────────────────────────────
+          {
+            id: "add-task",
+            title: "Add task at end",
+            category: "Edit",
+            keywords: ["new", "insert", "create"],
+            run: () => createTaskMutation.mutate({
+              name: "New Task",
+              duration_minutes: effectiveHoursPerDay * 60,
+            }),
+            disabled: createTaskMutation.isPending,
+          },
+          {
+            id: "undo",
+            title: "Undo",
+            category: "Edit",
+            shortcut: "Ctrl+Z",
+            run: () => {
+              const entry = undo();
+              if (entry) applyUndoEntry(entry, "undo");
+            },
+            disabled: undoCount === 0,
+          },
+          {
+            id: "redo",
+            title: "Redo",
+            category: "Edit",
+            shortcut: "Ctrl+Y",
+            run: () => {
+              const entry = redo();
+              if (entry) applyUndoEntry(entry, "redo");
+            },
+            disabled: redoCount === 0,
+          },
+        ] satisfies PaletteCommand[]}
+      />
       {confirmDialog && (
         <ConfirmDialog
           title={confirmDialog.title}

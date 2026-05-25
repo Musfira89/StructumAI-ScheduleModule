@@ -1,8 +1,9 @@
-STRUCTUM SCHEDULING — VERIFIED GAP PLAN (v3)
+STRUCTUM SCHEDULING — VERIFIED GAP PLAN (v5)
 ==============================================
-Updated 2026-05-25. P0 duration bug is now FIXED + verified by E2E.
-This file now describes (a) what was fixed in this session and
-(b) the follow-up work the user asked for (MUI, keyboard UX, etc.).
+Updated 2026-05-25 (third pass). All Quick-Win features +
+Command Palette + empty-state illustrations + grouped-toast
+helper + toolbar overflow fix shipped this session. All 5 E2E
+tests still pass; type-check clean.
 
 ================================================================
 P0 BUG — FIXED ✓
@@ -70,6 +71,150 @@ SMALL POLISH SHIPPED THIS SESSION
 3. Schedule cards now read "Opened 5 min ago" / "Opened 2 hr ago"
    etc. instead of terse "5m ago" / "2h ago".
    File: app/schedule/[projectId]/page.tsx::timeAgo()
+
+================================================================
+SECOND-PASS FIX (2026-05-25 evening)
+================================================================
+
+4. Mid-window cascade fix — "1d still showed 2 days"
+   The first P0 patch only fixed the hours-per-day unit mismatch.
+   The user's screenshot showed the SECOND root cause: when a
+   predecessor finished at noon, the successor inherited noon as
+   its start and a 1-day (8h) task spilled into a second calendar
+   column. Real example from Bayfront 603.590:
+     "Electrical Wall (Inspection)" — duration 1d (480 min)
+       BEFORE: start=Tue 12:00 PKT, finish=Wed 11:00 PKT
+               elapsed = 23h, bar visually spans 2 columns
+       AFTER:  start=Wed 08:00 PKT, finish=Wed 16:00 PKT
+               elapsed = 8h,  bar fits 1 column
+   Implementation:
+     - lib/scheduling/calendar-resolver.ts adds
+       snapForwardToWindowStart() — always moves to the next
+       window's BEGINNING, never leaves a mid-window time.
+     - lib/scheduling/forward-pass.ts::forwardPassFull calls it
+       when a task has a predecessor, positive duration, and no
+       hard MSO/MFO pin. Project-start tasks and explicit
+       constraint-pinned tasks still respect their times.
+   Trade-off: tasks now wait until the next morning to start
+   after a mid-window predecessor finish, so the project's
+   total finish-date shifts slightly later. This matches what
+   construction users actually expect.
+
+5. Thin connector line through day-off gaps
+   When a bar visibly breaks across weekends / holidays, a 1–2px
+   line in the same fill colour now runs through the gap so the
+   eye reads the task as one continuous timeline.
+   File: components/scheduling/gantt/InteractiveGanttRow.tsx
+     - Leaf bars: 2px line at bar centre, 0.65 opacity
+     - Summary bars: 1px line at beam centre, 0.6 opacity
+   Critical-path styling and per-day bar segmentation are
+   otherwise unchanged.
+
+═══════════════════════════════════════════════════════════════
+SHIPPED IN THIRD PASS (2026-05-25)
+═══════════════════════════════════════════════════════════════
+
+7. Toolbar overflow fix
+   - app/globals.css — replaced `overflow-x: auto` with
+     `flex-wrap: wrap` so the toolbar gracefully wraps to a
+     second line on narrow viewports instead of horizontally
+     scrolling. The More button and Import/Export are now always
+     visible and clickable.
+
+8. More-menu popover stays on-screen
+   - Schedulingworkspace.tsx — popover's right offset is clamped
+     so it never sits offscreen, and its max-height respects the
+     viewport. Both useful when the trigger has wrapped to a
+     second toolbar row.
+
+9. Schedule Health Badge (Quick win A)
+   - components/scheduling/ScheduleHealthBadge.tsx (NEW)
+   - Top-toolbar badge: "Health 92%" + colour band (green / amber
+     / red). Click opens a breakdown: overdue tasks, negative
+     float, deadlines at risk, critical-path count. Pulls from
+     data the engine already computes — no new server work.
+
+10. "Look at me" pulse animation (Quick win B)
+    - lib/stores/ui-store.ts — added `recentlyChangedUids` set
+      with `markRecentlyChanged(uids)` action that auto-clears
+      after 1.3s.
+    - hooks/useTasks.ts — useUpdateTask.onSuccess now marks every
+      *downstream* task UID the engine moved (excluding the row
+      the user typed in).
+    - components/scheduling/grid/GridRow.tsx — each row subscribes
+      to its own flag; toggles `.scheduler-row-pulse` class.
+    - app/globals.css — single-shot 1.2s teal pulse animation,
+      respects `prefers-reduced-motion`.
+
+11. Keyboard cheat-sheet on "?" (Quick win D)
+    - Schedulingworkspace.tsx — global listener: pressing `?`
+      anywhere outside an input opens the existing Shortcuts
+      panel. Standard SaaS pattern (Linear, GitHub, Notion).
+
+12. Right-click context menu (Quick win E)
+    - VERIFIED already implemented. `GridRowContextMenu` with
+      Indent / Outdent / Insert Above / Insert Below / Delete /
+      Toggle Milestone / Toggle Inspection. Supports bulk mode
+      when multiple rows are selected.
+
+13. Command Palette — Ctrl+K / Cmd+K
+    - components/scheduling/CommandPalette.tsx (NEW)
+    - Fuzzy search across title + category + keywords. Recent
+      commands surface first when query is empty (localStorage).
+      Up/Down navigates, Enter runs, Esc closes. ~120ms fade-in.
+    - Commands wired: Scroll to today, Show shortcuts, Zoom
+      Day/Week/Month/Quarter, Toggle Critical Path / Critical
+      Only / Today Line, Open Details Panel, Recalculate
+      Schedule, Save Baseline, Toggle Baseline, Add Task, Undo,
+      Redo. Adding more is one-line per command.
+    - Toolbar gets a "Commands" button with `Ctrl K` hint so
+      mouse users find it too.
+    - Schedulingworkspace.tsx — global Ctrl/Cmd-K listener works
+      even inside cell editors.
+
+14. Empty-state illustrations
+    - components/EmptyState.tsx (NEW) — reusable component with
+      5 inline-SVG variants (schedules, templates, tasks,
+      baseline, search). Uses `currentColor` so it themes to the
+      brand teal. Title + description + primary CTA + optional
+      secondary text link.
+    - app/schedule/[projectId]/page.tsx — the "no schedules yet"
+      flat sentence is replaced with the new EmptyState (full
+      illustration, "Create schedule" CTA, "Browse templates"
+      secondary). More surfaces (no tasks, no baseline, search
+      no-results) can adopt with one import.
+
+15. Grouped toast helper
+    - lib/grouped-toast.ts (NEW) — drop-in `groupedToast.success`
+      etc. that batches repeated toasts within 350ms into a
+      single "N tasks updated" toast. Existing call sites that
+      already group (recalc, bulk move) are unchanged; new code
+      can use this helper to keep the UX clean.
+
+16. Inline date pickers (Quick win C) — DEFERRED
+    - The existing CellEditor's type-to-edit + Enter-advances
+      flow is heavily-used and polished. Adding a native
+      <input type="date"> would either replace that input
+      (losing keyboard fluency) or add a click-target that
+      competes for focus. Worth doing later as a focused 2-day
+      task with its own Playwright spec — not a 30-minute
+      bolt-on.
+
+6. Apple-style topbar typography + chrome
+   File: app/globals.css
+     - Font stack now prefers OS-native:
+         -apple-system, BlinkMacSystemFont, SF Pro Text,
+         Segoe UI Variable Text, Segoe UI, then Inter.
+     - Tabular numerals (font-feature-settings "tnum") so
+       Duration / Start / Finish columns align column-to-column.
+     - Topbar gets a subtle gradient + saturation/blur
+       backdrop-filter for a soft Apple-style chrome.
+     - Toolbar buttons enlarged from 28px → 30px, 12px → 12.5px
+       font, cubic-bezier eased transitions, layered shadows
+       on hover, two-tone focus ring.
+   MUI was NOT installed — the visual delta from MUI for these
+   specific surfaces is small and the install cost is large.
+   Plan item A (MUI selective adoption) remains a follow-up.
 
 ================================================================
 FOLLOW-UP WORK (the rest of the user's ask — separate sessions)

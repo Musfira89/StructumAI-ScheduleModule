@@ -36,8 +36,20 @@
      --color-status-error:     #E74C3C;
      --color-status-info:      #3498DB;
    
-     /* ── Typography ── */
-     --font-inter: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+     /* ── Typography ──
+        OS-native font stack (Apple-style polish):
+          macOS / iOS  → -apple-system → SF Pro Text
+          Windows 11   → Segoe UI Variable
+          Windows 10   → Segoe UI
+          Linux        → Inter / Roboto
+        We deliberately put the system fonts BEFORE Inter so the UI
+        feels native on every OS. Inter remains a high-quality
+        fallback for Linux / older browsers.  */
+     --font-inter: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+                   "Segoe UI Variable Text", "Segoe UI", "Inter", Roboto, "Helvetica Neue",
+                   Arial, sans-serif;
+     --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+                     "Segoe UI Variable Display", "Segoe UI", "Inter", sans-serif;
    
      --font-size-grid:      13px;
      --line-height-grid:    16px;
@@ -374,6 +386,15 @@
        @apply font-inter antialiased;
        color: var(--text-primary);
        font-weight: 400;
+       /* Apple-style typographic polish: tabular numerals so dates and
+          durations align column-to-column in the grid; tighter letter
+          spacing matches San-Francisco's defaults; subpixel smoothing
+          on dark backgrounds keeps small text crisp. */
+       font-feature-settings: "tnum" 1, "calt" 1, "ss01" 1;
+       letter-spacing: -0.005em;
+       -webkit-font-smoothing: antialiased;
+       -moz-osx-font-smoothing: grayscale;
+       text-rendering: optimizeLegibility;
      }
    
      button, input, select, textarea {
@@ -482,45 +503,67 @@
      .scheduler-toolbar,
      .scheduler-subtoolbar {
        border-bottom: 1px solid var(--border-default);
-       background: var(--bg-sidebar);
+       background:
+         linear-gradient(180deg,
+           color-mix(in srgb, var(--bg-sidebar) 100%, white 2%) 0%,
+           var(--bg-sidebar) 100%);
      }
-   
+
      .scheduler-toolbar {
-       box-shadow: 0 1px 0 rgba(0,0,0,0.15);
+       /* Apple-style top chrome: soft inner highlight + crisp 1px
+          underline that visually anchors the bar against the canvas
+          below. */
+       box-shadow:
+         inset 0 1px 0 rgba(255,255,255,0.04),
+         0 1px 0 rgba(0,0,0,0.18);
+       font-family: var(--font-display);
+       letter-spacing: -0.005em;
      }
    
      .scheduler-toolbar-row {
        display: flex;
        align-items: center;
        justify-content: space-between;
-       gap: 0.5rem;
-       padding: 0 0.700rem;
-       overflow-x: auto;
-       scrollbar-width: thin;
+       gap: 4px;
+       padding: 0 8px;
+       flex-wrap: wrap;
+       row-gap: 4px;
+     }
+     .scheduler-toolbar-row::-webkit-scrollbar { height: 6px; }
+
+     /* "Look at me" row pulse — when the engine recomputes downstream
+        tasks after an edit, those rows briefly glow in teal so the
+        user can SEE what moved. ~1.2 seconds, ease-out, single play. */
+     @keyframes schedulerRowPulse {
+       0%   { background-color: rgba(45,189,182,0.00); box-shadow: inset 3px 0 0 rgba(45,189,182,0.00); }
+       18%  { background-color: rgba(45,189,182,0.32); box-shadow: inset 3px 0 0 rgba(45,189,182,1.00); }
+       100% { background-color: rgba(45,189,182,0.00); box-shadow: inset 3px 0 0 rgba(45,189,182,0.00); }
+     }
+     .scheduler-row-pulse {
+       animation: schedulerRowPulse 1200ms cubic-bezier(.16,.84,.32,1) 1;
+     }
+     @media (prefers-reduced-motion: reduce) {
+       .scheduler-row-pulse { animation: none; }
      }
    
-     .scheduler-toolbar-row-primary { min-height: 42px; }
-     .scheduler-toolbar-row-secondary { min-height: 40px; }
-   
+     .scheduler-toolbar-row-primary { min-height: 40px; }
+     .scheduler-toolbar-row-secondary { min-height: 36px; }
+
      .scheduler-toolbar-zone {
        display: flex;
        align-items: center;
-       gap: 0.5rem;
+       gap: 3px;
        min-width: max-content;
        flex-shrink: 0;
      }
-   
+
      .scheduler-toolbar-zone-center { flex: 1; justify-content: center; }
    
-     /* ── Button clusters ── */
+     /* ── Button clusters (no border-box look — just spacing) ── */
      .scheduler-toolbar-cluster {
        display: flex;
        align-items: center;
-       gap: 2px;
-       padding: 2px;
-       border: 1px solid var(--border-subtle);
-       border-radius: 8px;
-       background: rgba(255,255,255,0.03);
+       gap: 1px;
      }
    
      .scheduler-control-group {
@@ -547,33 +590,45 @@
        display: inline-flex;
        align-items: center;
        justify-content: center;
-       gap: 0.35rem;
-       height: 28px;
-       padding: 0 0.625rem;
+       gap: 0.4rem;
+       height: 30px;
+       padding: 0 0.7rem;
        border: 1px solid transparent;
-       border-radius: 6px;
+       border-radius: 7px;
        color: var(--text-secondary);
-       font-size: 12px;
-       font-weight: 500;
+       font-family: var(--font-display);
+       font-size: 12.5px;
+       font-weight: 510;
+       letter-spacing: -0.005em;
        white-space: nowrap;
-       transition: background 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 120ms ease;
+       transition: background 180ms cubic-bezier(.2,.7,.3,1),
+                   color 180ms cubic-bezier(.2,.7,.3,1),
+                   border-color 180ms cubic-bezier(.2,.7,.3,1),
+                   box-shadow 180ms cubic-bezier(.2,.7,.3,1),
+                   transform 90ms ease;
        cursor: pointer;
        user-select: none;
      }
 
      .scheduler-toolbar-btn:hover:not(:disabled) {
-       background: rgba(255,255,255,0.08);
+       background: rgba(255,255,255,0.07);
        color: var(--text-primary);
-       border-color: var(--border-subtle);
+       border-color: rgba(255,255,255,0.10);
+       box-shadow:
+         inset 0 1px 0 rgba(255,255,255,0.05),
+         0 1px 2px rgba(0,0,0,0.18);
      }
 
      .scheduler-toolbar-btn:active:not(:disabled) {
-       transform: translateY(1px);
+       transform: translateY(0.5px) scale(0.985);
+       background: rgba(255,255,255,0.05);
      }
 
      .scheduler-toolbar-btn:focus-visible {
        outline: none;
-       box-shadow: 0 0 0 2px rgba(45,189,182,0.35);
+       box-shadow:
+         0 0 0 1.5px var(--bg-sidebar),
+         0 0 0 3px rgba(45,189,182,0.55);
      }
 
      .scheduler-toolbar-btn:disabled { cursor: not-allowed; opacity: 0.35; }
@@ -584,6 +639,76 @@
        background: rgba(245,101,101,0.12);
        color: #FCA5A5;
        border-color: rgba(245,101,101,0.28);
+     }
+
+     /* ── Icon-only button (28×28 square, no text) ── */
+     .scheduler-icon-btn {
+       display: inline-flex;
+       align-items: center;
+       justify-content: center;
+       width: 28px;
+       height: 28px;
+       border: 1px solid transparent;
+       border-radius: 6px;
+       color: var(--text-secondary);
+       background: transparent;
+       cursor: pointer;
+       transition: background 150ms, color 150ms, border-color 150ms;
+       flex-shrink: 0;
+     }
+     .scheduler-icon-btn:hover:not(:disabled) {
+       background: rgba(255,255,255,0.07);
+       color: var(--text-primary);
+       border-color: rgba(255,255,255,0.10);
+     }
+     .scheduler-icon-btn:active:not(:disabled) {
+       transform: scale(0.92);
+       background: rgba(255,255,255,0.05);
+     }
+     .scheduler-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+     .scheduler-icon-btn.sched-icon-active {
+       background: rgba(45,189,182,0.12);
+       color: var(--brand-teal);
+       border-color: rgba(45,189,182,0.28);
+     }
+
+     /* ── Timescale segment control (connected pill buttons) ── */
+     .scheduler-segment-control {
+       display: inline-flex;
+       align-items: center;
+       border: 1px solid var(--border-default);
+       border-radius: 6px;
+       overflow: hidden;
+       background: rgba(255,255,255,0.03);
+       flex-shrink: 0;
+     }
+     .scheduler-segment-btn {
+       display: inline-flex;
+       align-items: center;
+       justify-content: center;
+       height: 28px;
+       padding: 0 10px;
+       border: none;
+       border-right: 1px solid var(--border-subtle);
+       font-family: var(--font-display);
+       font-size: 12.5px;
+       font-weight: 500;
+       letter-spacing: -0.01em;
+       color: var(--text-secondary);
+       background: transparent;
+       cursor: pointer;
+       white-space: nowrap;
+       transition: background 150ms, color 150ms;
+     }
+     .scheduler-segment-btn:last-child { border-right: none; }
+     .scheduler-segment-btn:hover:not(.seg-active) {
+       background: rgba(255,255,255,0.07);
+       color: var(--text-primary);
+     }
+     .scheduler-segment-btn.seg-active {
+       background: rgba(45,189,182,0.15);
+       color: var(--brand-teal);
+       font-weight: 600;
      }
 
      .scheduler-toolbar-btn.is-active-segment {

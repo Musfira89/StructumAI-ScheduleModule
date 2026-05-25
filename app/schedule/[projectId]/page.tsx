@@ -38,6 +38,7 @@ import { prefetchScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { useTemplates, useApplyTemplate } from "@/hooks/useTemplates";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { EmptyState } from "@/components/EmptyState";
 import type { ScheduleTemplate } from "@/types";
 
 interface PageProps {
@@ -674,35 +675,35 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
           </div>
 
         ) : schedules.length === 0 ? (
-          /* ── Empty state ── */
-          <div
-            className="flex flex-1 flex-col items-center justify-center rounded-xl min-h-[320px] text-center px-6"
-            style={{ background: "var(--bg-panel)", border: "1px dashed var(--border-default)" }}
-          >
-            <div
-              className="flex h-12 w-12 items-center justify-center rounded-xl mb-4"
-              style={{ background: "rgba(45,189,182,0.10)", border: "1px solid rgba(45,189,182,0.20)" }}
-            >
-              <CalendarDays className="h-5 w-5" style={{ color: "var(--brand-teal)" }} />
-            </div>
-            <div className="text-base font-semibold mb-1" style={{ color: "var(--text-primary)" }}>
-              No schedules yet
-            </div>
-            <p className="text-sm mb-6 max-w-xs" style={{ color: "var(--text-tertiary)" }}>
-              Create your first schedule to start planning tasks and timelines.
-            </p>
-            <button
-              type="button"
-              onClick={() => { setCreating(true); setCreateTab("blank"); setName(""); setStartDate(todayIsoDate()); setSelectedTemplateId(null); }}
-              className="flex items-center gap-2 rounded-lg px-4 h-9 text-sm font-semibold transition-all"
-              style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = "var(--brand-teal-hover)")}
-              onMouseLeave={(e) => (e.currentTarget.style.background = "var(--brand-teal)")}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Create schedule
-            </button>
-          </div>
+          /* ── Empty state — uses the shared EmptyState component
+             with a custom illustration for the schedules surface. */
+          <EmptyState
+            variant="schedules"
+            title="No schedules yet"
+            description="Create your first schedule to start planning tasks and timelines. You can begin from a blank slate or apply a template."
+            action={{
+              label: "Create schedule",
+              icon: <Plus className="h-3.5 w-3.5" />,
+              onClick: () => {
+                setCreating(true);
+                setCreateTab("blank");
+                setName("");
+                setStartDate(todayIsoDate());
+                setSelectedTemplateId(null);
+              },
+            }}
+            secondaryAction={
+              templates.length > 0
+                ? {
+                    label: "Browse templates",
+                    onClick: () => {
+                      setCreating(true);
+                      setCreateTab("template");
+                    },
+                  }
+                : undefined
+            }
+          />
 
         ) : (
           /* ── Schedule list ── */

@@ -531,42 +531,66 @@ function InteractiveGanttRowInner({
           </LabelPill>
         </div>
 
-        {/* Main horizontal bar — segmented across non-working days */}
-        {barSegments.map((seg, idx) =>
-          seg.isWorking ? (
-            <div
-              key={`summary-working-${idx}`}
-              className="absolute"
-              style={{
-                left: seg.relX,
-                top: sy,
-                width: Math.max(seg.w, 1.5),
-                height: SUMMARY_BAR_HEIGHT,
-                background: solidColor,
-                borderRadius: 1,
-                opacity:
-                  hovered || isSelected
-                    ? 0.95
-                    : "var(--gantt-summary-opacity, 0.9)",
-                boxShadow:
-                  isSelected && idx === 0
-                    ? `0 0 0 2px rgba(45,189,182,0.35)`
-                    : "none",
-                transition: "opacity 0.15s ease, box-shadow 0.15s ease",
-              }}
-            />
-          ) : (
-            /* Non-working day in summary bar — TRUE GAP. Client
-               wanted the older MS-Project break-across-weekends look
-               on summaries too. Render nothing so the beam visibly
-               splits at weekends and holidays. */
+        {/* Main horizontal bar — segmented across non-working days.
+            Working chunks render as the full summary beam; non-working
+            chunks render a 1px connector line (same colour) so the eye
+            reads the summary as one continuous timeline that visibly
+            breaks at weekends/holidays. */}
+        {barSegments.map((seg, idx) => {
+          const prev = barSegments[idx - 1];
+          const next = barSegments[idx + 1];
+          if (seg.isWorking) {
+            return (
+              <div
+                key={`summary-working-${idx}`}
+                className="absolute"
+                style={{
+                  left: seg.relX,
+                  top: sy,
+                  width: Math.max(seg.w, 1.5),
+                  height: SUMMARY_BAR_HEIGHT,
+                  background: solidColor,
+                  borderRadius: 1,
+                  opacity:
+                    hovered || isSelected
+                      ? 0.95
+                      : "var(--gantt-summary-opacity, 0.9)",
+                  boxShadow:
+                    isSelected && idx === 0
+                      ? `0 0 0 2px rgba(45,189,182,0.35)`
+                      : "none",
+                  transition: "opacity 0.15s ease, box-shadow 0.15s ease",
+                }}
+              />
+            );
+          }
+          // Non-working gap → connector line only between two working
+          // chunks. Skip at the very start / very end of the bar.
+          if (prev && next && prev.isWorking && next.isWorking) {
+            return (
+              <div
+                key={`summary-gap-${idx}`}
+                aria-hidden
+                className="absolute pointer-events-none"
+                style={{
+                  left: seg.relX,
+                  top: sy + Math.max(0, Math.floor((SUMMARY_BAR_HEIGHT - 1) / 2)),
+                  width: Math.max(seg.w, 1),
+                  height: 1,
+                  background: solidColor,
+                  opacity: 0.6,
+                }}
+              />
+            );
+          }
+          return (
             <span
               key={`summary-gap-${idx}`}
               aria-hidden
               style={{ display: "none" }}
             />
-          )
-        )}
+          );
+        })}
 
         {/* Progress fill inside summary bar */}
         {progressWidth > 0 && (
@@ -727,14 +751,33 @@ function InteractiveGanttRowInner({
               )}
             </div>
           ) : (
-            /* Non-working segment — TRUE GAP (transparent, no fill).
-               Client confirmed they want the older MS-Project look
-               where bars visibly break across weekends and holidays
-               rather than the dim-band style. We render nothing here
-               (just the empty key) so each working segment to the
-               left / right becomes its own visually distinct chunk
-               with its own rounded ends. */
-            <span key={idx} aria-hidden style={{ display: "none" }} />
+            /* Non-working segment — thin connector line through the
+               gap, same colour as the bar. The bar still visibly
+               BREAKS at weekends / holidays (working chunks keep
+               their rounded ends), but a 2px line ties them together
+               so the eye reads the task as one continuous timeline
+               instead of two unrelated bars.
+               We skip the connector at the very start / very end of
+               the bar (no preceding / following working chunk to
+               connect). */
+            (prev && next && prev.isWorking && next.isWorking) ? (
+              <div
+                key={idx}
+                aria-hidden
+                className="absolute pointer-events-none"
+                style={{
+                  left: seg.relX,
+                  // Centre a 2px line vertically inside the bar row.
+                  top: Math.max(0, Math.floor((barHeight - 2) / 2)),
+                  width: Math.max(seg.w, 1),
+                  height: 2,
+                  background: fillColor,
+                  opacity: 0.65,
+                }}
+              />
+            ) : (
+              <span key={idx} aria-hidden style={{ display: "none" }} />
+            )
           );
         })
       ) : (

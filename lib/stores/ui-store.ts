@@ -39,6 +39,10 @@ interface UIState {
   // Save status
   saveStatus: "saved" | "saving" | "unsaved" | "error";
 
+  /** Task UIDs whose dates were just updated by a recalc — used by
+   *  the grid to briefly pulse their row so the user sees what moved. */
+  recentlyChangedUids: Set<string>;
+
   // ── Actions ──────────────────────────────────────────
   selectTask: (uid: string | null) => void;
   toggleCheckTask: (uid: string) => void;
@@ -68,6 +72,10 @@ interface UIState {
   undo: () => UndoEntry | undefined;
   redo: () => UndoEntry | undefined;
   setSaveStatus: (status: UIState["saveStatus"]) => void;
+  /** Mark a batch of tasks as "just changed" so the grid pulses
+   *  their row. The flag auto-clears after ~1.2s — no caller-side
+   *  cleanup needed. */
+  markRecentlyChanged: (uids: string[]) => void;
 }
 
 export interface UndoEntry {
@@ -94,6 +102,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   undoStack: [],
   redoStack: [],
   saveStatus: "saved",
+  recentlyChangedUids: new Set<string>(),
 
   selectTask: (uid) => set({ selectedTaskUid: uid }),
   toggleCheckTask: (uid) => {
@@ -176,4 +185,20 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
 
   setSaveStatus: (status) => set({ saveStatus: status }),
+
+  markRecentlyChanged: (uids) => {
+    if (uids.length === 0) return;
+    const next = new Set(get().recentlyChangedUids);
+    for (const uid of uids) next.add(uid);
+    set({ recentlyChangedUids: next });
+    // Auto-clear after the pulse animation completes (~1.2s).
+    setTimeout(() => {
+      const current = new Set(get().recentlyChangedUids);
+      let mutated = false;
+      for (const uid of uids) {
+        if (current.delete(uid)) mutated = true;
+      }
+      if (mutated) set({ recentlyChangedUids: current });
+    }, 1300);
+  },
 }));

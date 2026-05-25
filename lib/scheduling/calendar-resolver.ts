@@ -377,6 +377,57 @@ export function fromMinutes(
 // ── Snap helpers ───────────────────────────────────────────────
 
 /**
+ * Snap a date FORWARD to the START of the next working window.
+ *
+ * Unlike `snapToWorkingStart` (which leaves a mid-window time alone),
+ * this always moves to a window boundary — so a task whose dependency
+ * finishes at noon doesn't start mid-day and spill into tomorrow.
+ *
+ * Use this when you want a task to begin on a clean morning instead
+ * of inheriting the predecessor's mid-window finish time.
+ *
+ * Rules:
+ *   - If the date is BEFORE today's first window, snap to its start.
+ *   - If the date is INSIDE a window (not exactly on its start), snap
+ *     forward to the NEXT window's start (next window today, or
+ *     tomorrow morning if no more windows today).
+ *   - If the date is EXACTLY on a window's start, return as-is.
+ *   - If the date is on a non-working day, advance to the next
+ *     working day's first window start.
+ */
+export function snapForwardToWindowStart(
+  date: Date,
+  calendar: CalendarData
+): Date {
+  let current = new Date(date);
+  const MAX = 365;
+
+  for (let i = 0; i < MAX; i++) {
+    const windows = getWorkingWindows(current, calendar);
+    if (windows.length === 0) {
+      current = nextDayStart(current);
+      continue;
+    }
+
+    const currentMin = current.getHours() * 60 + current.getMinutes();
+
+    for (const [winStart] of windows) {
+      const ws = timeToMinutes(winStart);
+      if (currentMin <= ws) {
+        // At or before this window's start — snap to it.
+        const result = new Date(current);
+        result.setHours(Math.floor(ws / 60), ws % 60, 0, 0);
+        return result;
+      }
+    }
+    // We're past every window today — jump to next day's start.
+    current = nextDayStart(current);
+  }
+
+  return current;
+}
+
+/**
  * Snap a date to the start of the next working window.
  * If already within a working window, returns as-is.
  */

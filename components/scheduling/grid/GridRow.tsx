@@ -3,6 +3,7 @@
 import { memo } from "react";
 import { ChevronDown, ChevronRight, Diamond, Search } from "lucide-react";
 import type { Task, Dependency, ScheduleBaselineTask } from "@/types";
+import { useUIStore } from "@/lib/stores/ui-store";
 import { GRID_COLUMNS, ROW_HEIGHT, INDENT_PX, type ColumnDef, type ColumnField } from "./columns";
 import { CellEditor } from "./CellEditor";
 import {
@@ -84,6 +85,12 @@ function GridRowInner({
   // regular (zero-span) tasks.
   const isMilestone = task.is_milestone;
   const isComplete = progressPercent(task) >= 100 || !!task.actual_finish;
+
+  // Per-row subscription: this row re-renders only when its OWN
+  // recently-changed flag flips, not for any other row's change.
+  const justChanged = useUIStore((s) =>
+    s.recentlyChangedUids.has(task.task_uid)
+  );
 
   const getValue = (field: ColumnField): string => {
     switch (field) {
@@ -220,7 +227,7 @@ function GridRowInner({
         onSelect();
         onContextMenu(e.clientX, e.clientY);
       }}
-      className="flex w-full"
+      className={`flex w-full ${justChanged ? "scheduler-row-pulse" : ""}`}
       style={{
         height: ROW_HEIGHT,
         background: rowBg,
