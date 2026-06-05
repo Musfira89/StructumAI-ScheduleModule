@@ -3062,6 +3062,10 @@ export function SchedulingWorkspace({
     activeSidePanel === "details" || activeSidePanel === "progress";
   const calendarPanelOpen = activeSidePanel === "calendars";
   const depPanelOpen = activeSidePanel === "links";
+  /** Task Details / Progress render as a bottom sheet rather than a
+      right side panel. The floating toolbar shifts up by this height. */
+  const bottomSheetMode = detailsPanelOpen;
+  const bottomSheetHeight = 320;
   const selectedPreds = selectedTaskUid
     ? predecessorMap.get(selectedTaskUid) ?? []
     : [];
@@ -3481,7 +3485,7 @@ export function SchedulingWorkspace({
   return (
     <div
       ref={containerRef}
-      className="scheduler-workspace flex min-h-0 flex-1 flex-col"
+      className="scheduler-workspace relative flex min-h-0 flex-1 flex-col"
     >
       <div className="scheduler-toolbar">
         <div className="scheduler-toolbar-row scheduler-toolbar-row-primary">
@@ -4736,8 +4740,11 @@ export function SchedulingWorkspace({
           </button>
         </aside>
 
-        {/* ── SIDE PANELS — replace Gantt area when open ──── */}
-        {inlineSidePanel && sidePanelContent && (
+        {/* ── SIDE PANELS — replace Gantt area when open ────
+            Task Details / Progress now render as a bottom sheet
+            (see end of workspace). Calendars and Links keep the
+            existing side-panel render because they need more width. */}
+        {inlineSidePanel && sidePanelContent && !bottomSheetMode && (
           <>
             <div
               className="scheduler-side-panel-divider group relative flex w-[4px] cursor-col-resize items-center justify-center transition-colors"
@@ -4755,7 +4762,7 @@ export function SchedulingWorkspace({
           </>
         )}
 
-        {overlaySidePanel && sidePanelContent && (
+        {overlaySidePanel && sidePanelContent && !bottomSheetMode && (
           <div
             className="scheduler-side-panel-overlay"
             style={{
@@ -5331,6 +5338,127 @@ export function SchedulingWorkspace({
           </div>
         </div>
       )}
+
+      {/* ── Task Details bottom sheet ──
+          Spans the full workspace width, anchored at the bottom.
+          Replaces the prior right-side detail drawer. */}
+      {bottomSheetMode && sidePanelContent && (
+        <div
+          className="scheduler-bottom-sheet"
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: bottomSheetHeight,
+            background: "var(--bg-panel)",
+            borderTop: "1px solid var(--border-default)",
+            boxShadow: "0 -10px 30px rgba(0,0,0,0.35)",
+            zIndex: 30,
+            overflow: "hidden",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+            {sidePanelContent}
+          </div>
+        </div>
+      )}
+
+      {/* ── Floating vertical action toolbar ──
+          Quick access to the most-used row actions. Anchored at the
+          right edge, vertically centered. Shifts up to clear the
+          bottom sheet when it opens. */}
+      <div
+        className="scheduler-floating-toolbar"
+        style={{
+          position: "absolute",
+          right: 12,
+          bottom: (bottomSheetMode ? bottomSheetHeight : 0) + 16,
+          zIndex: 40,
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          padding: 6,
+          background: "var(--bg-panel)",
+          border: "1px solid var(--border-default)",
+          borderRadius: 10,
+          boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+          transition: "bottom 220ms cubic-bezier(.16,.84,.32,1)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleAddTask}
+          className="scheduler-icon-btn"
+          title="Add task"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedTaskUids.length > 1) bulkIndent(selectedTaskUids);
+            else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, true);
+          }}
+          disabled={!selectedTaskUid && selectedTaskUids.length === 0}
+          className="scheduler-icon-btn"
+          title="Indent"
+        >
+          <IndentIncrease className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (selectedTaskUids.length > 1) bulkOutdent(selectedTaskUids);
+            else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, false);
+          }}
+          disabled={!selectedTaskUid && selectedTaskUids.length === 0}
+          className="scheduler-icon-btn"
+          title="Outdent"
+        >
+          <IndentDecrease className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleDeleteSelectedTask}
+          disabled={selectedTaskUids.length === 0 && !selectedTaskUid}
+          className="scheduler-icon-btn"
+          title="Delete"
+          style={{ color: "#FCA5A5" }}
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+        <div style={{ height: 1, background: "var(--border-subtle)", margin: "2px 4px" }} />
+        <button
+          type="button"
+          onClick={handleUndoClick}
+          disabled={undoCount === 0}
+          className="scheduler-icon-btn"
+          title="Undo (Ctrl+Z)"
+        >
+          <Undo2 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleRedoClick}
+          disabled={redoCount === 0}
+          className="scheduler-icon-btn"
+          title="Redo (Ctrl+Y)"
+        >
+          <Redo2 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => reorderByDateMutation.mutate()}
+          disabled={reorderByDateMutation.isPending || tasks.length === 0}
+          className="scheduler-icon-btn"
+          title="Sort by date"
+        >
+          <ArrowUpDown className="h-4 w-4" />
+        </button>
+      </div>
     </div>
   );
 }

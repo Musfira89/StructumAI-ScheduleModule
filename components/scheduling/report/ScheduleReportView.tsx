@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { ChevronDown, Diamond, Loader2, Search } from "lucide-react";
+import { Activity, Building2, ChevronDown, Diamond, Loader2, Search } from "lucide-react";
 import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { displayTaskName, formatGridDate } from "@/lib/grid-helpers";
@@ -30,6 +30,59 @@ const PRINT_REPORT_SHEET_WIDTH = 1800;
 const REPORT_GRID_ID_WIDTH = 30;
 
 type SearchParamsRecord = Record<string, string | string[] | undefined>;
+
+interface ReportHealth {
+  score: number;
+  band: "healthy" | "risk" | "trouble";
+  bandLabel: string;
+  totalLeafTasks: number;
+  criticalCount: number;
+  negativeFloatCount: number;
+  overdueCount: number;
+  deadlineRiskCount: number;
+}
+
+function computeReportHealth(tasks: Task[]): ReportHealth {
+  const now = Date.now();
+  const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
+  let criticalCount = 0;
+  let negativeFloatCount = 0;
+  let overdueCount = 0;
+  let deadlineRiskCount = 0;
+  let leaves = 0;
+  for (const t of tasks) {
+    if (t.is_summary) continue;
+    leaves++;
+    if (t.is_critical) criticalCount++;
+    if ((t.total_float_min ?? 0) < 0) negativeFloatCount++;
+    if (
+      t.finish_at &&
+      new Date(t.finish_at).getTime() < now &&
+      (t.percent_complete ?? 0) < 100
+    ) {
+      overdueCount++;
+    }
+    if (t.deadline) {
+      const dl = new Date(t.deadline).getTime();
+      const fin = t.finish_at ? new Date(t.finish_at).getTime() : null;
+      if (fin && fin > dl - FIVE_DAYS_MS) deadlineRiskCount++;
+    }
+  }
+  const rawScore = 100 - overdueCount * 8 - negativeFloatCount * 5 - deadlineRiskCount * 3;
+  const score = Math.max(0, Math.min(100, Math.round(rawScore)));
+  const band: ReportHealth["band"] = score >= 85 ? "healthy" : score >= 60 ? "risk" : "trouble";
+  const bandLabel = band === "healthy" ? "Healthy" : band === "risk" ? "At risk" : "In trouble";
+  return {
+    score,
+    band,
+    bandLabel,
+    totalLeafTasks: leaves,
+    criticalCount,
+    negativeFloatCount,
+    overdueCount,
+    deadlineRiskCount,
+  };
+}
 
 interface ScheduleReportViewProps {
   projectId: string;
@@ -440,6 +493,9 @@ export function ScheduleReportView({
   const detailPages = parseBoolParam(searchParams.detail_pages);
   const showCriticalPath = parseBoolParam(searchParams.show_critical_path);
   const showWorkingHours = parseBoolParam(searchParams.show_working_hours);
+  const includeHealth = parseBoolParam(searchParams.include_health);
+  const showLogo = parseBoolParam(searchParams.show_logo);
+  const specialNotes = getStringParam(searchParams.special_notes);
   const previewPages = Math.max(
     0,
     Number.parseInt(getStringParam(searchParams.preview_pages) || "0", 10) || 0
@@ -508,6 +564,10 @@ export function ScheduleReportView({
   const workingHoursSummary = useMemo(
     () => (showWorkingHours ? formatWorkingHoursSummary(defaultCalendar) : ""),
     [defaultCalendar, showWorkingHours]
+  );
+  const healthBreakdown = useMemo(
+    () => (includeHealth ? computeReportHealth(reportTasks) : null),
+    [includeHealth, reportTasks]
   );
   const sheetWidth = useMemo(() => {
     if (embedded) return EMBEDDED_REPORT_SHEET_WIDTH;
@@ -725,6 +785,57 @@ export function ScheduleReportView({
                   >
                     <span style={{ fontWeight: 700 }}>Working hours:</span>{" "}
                     <span>{workingHoursSummary}</span>
+                  </div>
+                ) : null}
+                {healthBreakdown && page.pageNumber === 1 ? (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 12,
+                      padding: "8px 12px",
+                      borderRadius: 6,
+                      background:
+                        healthBreakdown.band === "healthy"
+                          ? "rgba(34,197,94,0.10)"
+                          : healthBreakdown.band === "risk"
+                          ? "rgba(245,158,11,0.10)"
+                          : "rgba(239,68,68,0.10)",
+                      border: `1px solid ${
+                        healthBreakdown.band === "healthy"
+                          ? "rgba(34,197,94,0.28)"
+                          : healthBreakdown.band === "risk"
+                          ? "rgba(245,158,11,0.28)"
+                          : "rgba(239,68,68,0.28)"
+                      }`,
+                      fontSize: 11,
+                      color: "var(--text-secondary)",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <Activity size={12} />
+                      <strong style={{ color: "var(--text-primary)" }}>Health:</strong>
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color:
+                            healthBreakdown.band === "healthy"
+                              ? "#22C55E"
+                              : healthBreakdown.band === "risk"
+                              ? "#F59E0B"
+                              : "#EF4444",
+                        }}
+                      >
+                        {healthBreakdown.score}% — {healthBreakdown.bandLabel}
+                      </span>
+                    </span>
+                    <span style={{ opacity: 0.4 }}>|</span>
+                    <span>Overdue: <strong>{healthBreakdown.overdueCount}</strong></span>
+                    <span>Negative float: <strong>{healthBreakdown.negativeFloatCount}</strong></span>
+                    <span>Deadline risk: <strong>{healthBreakdown.deadlineRiskCount}</strong></span>
+                    <span>Critical: <strong>{healthBreakdown.criticalCount}</strong> of {healthBreakdown.totalLeafTasks}</span>
                   </div>
                 ) : null}
               </div>
@@ -1003,6 +1114,86 @@ export function ScheduleReportView({
                 </div>
               </div>
             </div>
+
+            {page.pageNumber === page.pageCount && (specialNotes || showLogo) ? (
+              <div
+                className="schedule-report-footer-block"
+                style={{
+                  marginTop: 14,
+                  display: "grid",
+                  gridTemplateColumns: showLogo && specialNotes ? "1fr auto" : "1fr",
+                  gap: 16,
+                  alignItems: "flex-start",
+                  paddingTop: 12,
+                  borderTop: "1px solid var(--border-default)",
+                }}
+              >
+                {specialNotes ? (
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.06em",
+                        color: "var(--text-tertiary)",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Special notes
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11,
+                        lineHeight: 1.5,
+                        color: "var(--text-secondary)",
+                        whiteSpace: "pre-wrap",
+                        maxWidth: 1200,
+                      }}
+                    >
+                      {specialNotes}
+                    </div>
+                  </div>
+                ) : null}
+                {showLogo ? (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 4,
+                      minWidth: 80,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 10,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "rgba(45,189,182,0.10)",
+                        border: "1px dashed rgba(45,189,182,0.40)",
+                      }}
+                      title="Company logo placeholder"
+                    >
+                      <Building2 size={26} style={{ color: "var(--brand-teal)" }} />
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 9,
+                        textTransform: "uppercase",
+                        letterSpacing: "0.08em",
+                        color: "var(--text-tertiary)",
+                      }}
+                    >
+                      Company logo
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </section>
         );
       })}

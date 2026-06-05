@@ -176,6 +176,9 @@ export function ImportExportControls({
   const [printingPreview, setPrintingPreview] = useState(false);
   const [pdfThemeMode, setPdfThemeMode] = useState<"light" | "dark">("dark");
   const [pdfShowWorkingHours, setPdfShowWorkingHours] = useState(false);
+  const [pdfIncludeHealth, setPdfIncludeHealth] = useState(false);
+  const [pdfShowLogo, setPdfShowLogo] = useState(false);
+  const [pdfSpecialNotes, setPdfSpecialNotes] = useState("");
   const pdfPreviewUrlRef = useRef<string | null>(null);
   const pdfPreviewFrameRef = useRef<HTMLIFrameElement | null>(null);
   const [pdfPreviewReady, setPdfPreviewReady] = useState(false);
@@ -305,6 +308,12 @@ export function ImportExportControls({
     params.set("scope_label", getScopeLabel(scope));
     params.set("show_critical_path", showCriticalPath ? "1" : "0");
     params.set("show_working_hours", pdfShowWorkingHours ? "1" : "0");
+    params.set("include_health", pdfIncludeHealth ? "1" : "0");
+    params.set("show_logo", pdfShowLogo ? "1" : "0");
+    if (pdfSpecialNotes.trim()) {
+      // Cap notes at 1200 chars to keep the URL within a sane length.
+      params.set("special_notes", pdfSpecialNotes.trim().slice(0, 1200));
+    }
     params.set("detail_pages", detailPages ? "1" : "0");
     params.set("generated_at", new Date().toISOString());
     params.set("generated_label", new Date().toLocaleString());
@@ -1012,6 +1021,96 @@ export function ImportExportControls({
                         </span>
                       </span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPdfIncludeHealth((v) => !v)}
+                      className="flex w-full items-start gap-3 rounded-xl px-4 py-3 text-left transition-all"
+                      style={{
+                        background: pdfIncludeHealth
+                          ? "rgba(45,189,182,0.12)"
+                          : "var(--bg-panel)",
+                        border: `1px solid ${pdfIncludeHealth ? "rgba(45,189,182,0.35)" : "var(--border-default)"}`,
+                      }}
+                    >
+                      <span
+                        className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded"
+                        style={{
+                          background: pdfIncludeHealth ? "var(--brand-teal)" : "transparent",
+                          border: `1px solid ${pdfIncludeHealth ? "var(--brand-teal)" : "var(--border-strong)"}`,
+                          color: "#0A1A1A",
+                        }}
+                      >
+                        {pdfIncludeHealth ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                          Include schedule health breakdown
+                        </span>
+                        <span className="mt-1 block text-xs leading-5" style={{ color: "var(--text-tertiary)" }}>
+                          Adds an overall health score, plus counts of overdue / negative-float / at-risk tasks.
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPdfShowLogo((v) => !v)}
+                      className="flex w-full items-start gap-3 rounded-xl px-4 py-3 text-left transition-all"
+                      style={{
+                        background: pdfShowLogo
+                          ? "rgba(45,189,182,0.12)"
+                          : "var(--bg-panel)",
+                        border: `1px solid ${pdfShowLogo ? "rgba(45,189,182,0.35)" : "var(--border-default)"}`,
+                      }}
+                    >
+                      <span
+                        className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded"
+                        style={{
+                          background: pdfShowLogo ? "var(--brand-teal)" : "transparent",
+                          border: `1px solid ${pdfShowLogo ? "var(--brand-teal)" : "var(--border-strong)"}`,
+                          color: "#0A1A1A",
+                        }}
+                      >
+                        {pdfShowLogo ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                          Show company logo
+                        </span>
+                        <span className="mt-1 block text-xs leading-5" style={{ color: "var(--text-tertiary)" }}>
+                          Renders a placeholder logo icon in the report footer. Custom logo upload coming later.
+                        </span>
+                      </span>
+                    </button>
+
+                    <div>
+                      <label
+                        className="block text-sm font-semibold mb-2"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        Special notes
+                      </label>
+                      <textarea
+                        value={pdfSpecialNotes}
+                        onChange={(e) => setPdfSpecialNotes(e.target.value.slice(0, 1200))}
+                        placeholder="Notes for the client — printed at the bottom of the report."
+                        rows={3}
+                        maxLength={1200}
+                        className="w-full rounded-lg px-3 py-2 text-sm"
+                        style={{
+                          background: "var(--bg-panel)",
+                          border: "1px solid var(--border-default)",
+                          color: "var(--text-primary)",
+                          fontFamily: "var(--font-display)",
+                          resize: "vertical",
+                          outline: "none",
+                        }}
+                      />
+                      <div className="mt-1 text-[10px]" style={{ color: "var(--text-tertiary)" }}>
+                        {pdfSpecialNotes.length}/1200 characters
+                      </div>
+                    </div>
                   </div>
                 )}
 

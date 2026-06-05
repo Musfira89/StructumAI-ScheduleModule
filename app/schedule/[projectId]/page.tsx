@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -204,16 +204,57 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
   const prefetchSchedule = useCallback(
     (scheduleId: string) => {
       void router.prefetch(`/schedule/${projectId}/${scheduleId}`);
+      // Skip the API prefetch if the schedules list is still being
+      // freshly fetched — the hovered row's ID may be from stale cache.
+      if (schedulesQuery.isFetching || schedulesQuery.isStale) return;
       void prefetchScheduleBootstrap(queryClient, projectId, scheduleId);
     },
-    [projectId, queryClient, router]
+    [
+      projectId,
+      queryClient,
+      router,
+      schedulesQuery.isFetching,
+      schedulesQuery.isStale,
+    ]
   );
 
+  // Auto-prefetch the first 2 schedules' bootstrap payload so opening
+  // them feels instant. CRITICAL: only prefetch after the schedules
+  // query has FRESHLY fetched in this tab. Hydrated-from-sessionStorage
+  // data can contain stale IDs (schedule deleted since last visit) —
+  // prefetching those would fire 404s that pollute the dev logs and
+  // briefly mislead React Query's cache. `dataUpdatedAt` is 0 until
+  // the query actually fires a network request in this session, so
+  // checking it > mount time is a reliable freshness gate.
+  const mountedAtRef = useRef<number>(0);
+  if (mountedAtRef.current === 0) mountedAtRef.current = Date.now();
+  const schedulesFreshlyFetched =
+    schedulesQuery.isFetched &&
+    schedulesQuery.dataUpdatedAt >= mountedAtRef.current;
   useEffect(() => {
+    if (!schedulesFreshlyFetched) return;
     for (const schedule of schedules.slice(0, 2)) {
       void prefetchScheduleBootstrap(queryClient, projectId, schedule.id);
     }
-  }, [projectId, queryClient, schedules]);
+  }, [projectId, queryClient, schedules, schedulesFreshlyFetched]);
+
+  // If the cached list is stale (or was hydrated from sessionStorage),
+  // force a fresh fetch so we don't risk acting on deleted IDs — e.g.
+  // when the user lands here after a 404 redirect from a stale URL.
+  useEffect(() => {
+    if (
+      schedulesQuery.isSuccess &&
+      !schedulesQuery.isFetching &&
+      schedulesQuery.isStale
+    ) {
+      void schedulesQuery.refetch();
+    }
+  }, [
+    schedulesQuery.isSuccess,
+    schedulesQuery.isFetching,
+    schedulesQuery.isStale,
+    schedulesQuery.refetch,
+  ]);
 
   async function handleCreateSchedule(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
