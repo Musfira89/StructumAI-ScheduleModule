@@ -1225,40 +1225,82 @@
        color: var(--text-primary);
      }
    
-     /* ══════════════════ RIGHT RAIL ══════════════════ */
-     .scheduler-right-rail {
-       display: flex;
-       flex-direction: column;
-       gap: 0.375rem;
-       padding: 0.5rem 0.25rem;
-       border-left: 1px solid var(--border-default);
-       background: var(--bg-sidebar);
-       width: 42px;
+     /* ══════════════════ HORIZONTAL FLOATING ACTION BAR ══════════════════ */
+     .scheduler-floating-hbar {
+       pointer-events: auto;
+       /* animation for entry */
+       animation: hbar-rise 260ms cubic-bezier(.16,.84,.32,1) both;
      }
-   
-     .scheduler-rail-button {
-       display: flex;
-       width: 32px;
-       height: 32px;
+     @keyframes hbar-rise {
+       from { opacity: 0; transform: translateX(-50%) translateY(10px); }
+       to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+     }
+     @keyframes sheet-rise {
+       from { opacity: 0; transform: translateY(24px); }
+       to   { opacity: 1; transform: translateY(0); }
+     }
+
+     /* Each group (panel openers / row actions) sits in its own pill container */
+     .scheduler-hbar-group {
+       display: inline-flex;
        align-items: center;
-       justify-content: center;
-       border: 1px solid transparent;
-       border-radius: 6px;
-       background: transparent;
-       color: var(--text-tertiary);
-       font-size: 15px;
-       transition: all 100ms ease;
+       gap: 2px;
+       padding: 4px 6px;
+       border-radius: 8px;
+       background: var(--bg-sidebar);
+       border: 1px solid var(--border-subtle);
      }
-     .scheduler-rail-button:hover:not(:disabled) {
+
+     .scheduler-hbar-btn {
+       display: inline-flex;
+       align-items: center;
+       gap: 6px;
+       height: 34px;          /* larger for tablet/small laptop */
+       padding: 0 11px;
+       border: 1px solid transparent;
+       border-radius: 7px;
+       background: transparent;
+       color: var(--text-secondary);
+       font-size: 12px;
+       font-weight: 500;
+       cursor: pointer;
+       transition: background 80ms ease, color 80ms ease, border-color 80ms ease, transform 80ms ease;
+       white-space: nowrap;
+       flex-shrink: 0;
+     }
+     .scheduler-hbar-btn:hover:not(:disabled) {
        background: rgba(255,255,255,0.08);
        color: var(--text-primary);
+       transform: translateY(-1px);
      }
-     .scheduler-rail-button.is-active {
+     .scheduler-hbar-btn:active:not(:disabled) {
+       transform: translateY(0);
+     }
+     .scheduler-hbar-btn.is-active {
+       background: rgba(45,189,182,0.15);
+       color: var(--brand-teal);
+       border-color: rgba(45,189,182,0.35);
+     }
+     .scheduler-hbar-btn:disabled {
+       opacity: 0.28;
+       cursor: not-allowed;
+     }
+     .scheduler-hbar-btn-accent {
+       color: var(--brand-teal);
+       font-weight: 600;
+     }
+     .scheduler-hbar-btn-accent:hover:not(:disabled) {
        background: rgba(45,189,182,0.14);
        color: var(--brand-teal);
-       border-color: rgba(45,189,182,0.25);
      }
-     .scheduler-rail-button:disabled { opacity: 0.3; cursor: not-allowed; }
+     .scheduler-hbar-btn-danger:hover:not(:disabled) {
+       background: rgba(248,113,113,0.13);
+       color: #FCA5A5;
+     }
+
+     /* Right rail kept for any legacy references but now hidden */
+     .scheduler-right-rail { display: none; }
+     .scheduler-rail-button { display: none; }
    
      /* ══════════════════ CONTEXT MENU ══════════════════ */
      .scheduler-context-menu {

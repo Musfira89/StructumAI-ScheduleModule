@@ -333,11 +333,10 @@ export default function ProjectSchedulesPage({ params }: PageProps) {
     <div className="scheduler-shell flex min-h-screen flex-col">
 
       {/* ── Header ── */}
-      <header className="scheduler-header flex h-14 shrink-0 items-center justify-between px-5">
+      <header className="scheduler-header flex h-16 shrink-0 items-center justify-between px-5">
         <div className="flex items-center gap-3">
-          <div className="scheduler-brand-icon flex h-8 w-8 items-center justify-center rounded-lg">
-            <FolderKanban className="h-4 w-4 text-white" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/sc-logo.png" alt="Structum" className="h-9 w-auto object-contain" style={{ display: "block" }} />
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>

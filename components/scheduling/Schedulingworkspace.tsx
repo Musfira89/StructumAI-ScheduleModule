@@ -3062,10 +3062,15 @@ export function SchedulingWorkspace({
     activeSidePanel === "details" || activeSidePanel === "progress";
   const calendarPanelOpen = activeSidePanel === "calendars";
   const depPanelOpen = activeSidePanel === "links";
-  /** Task Details / Progress render as a bottom sheet rather than a
-      right side panel. The floating toolbar shifts up by this height. */
-  const bottomSheetMode = detailsPanelOpen;
-  const bottomSheetHeight = 320;
+  /** All panels (Task Details, Calendar, Dependency) render as a bottom
+      sheet anchored under the Gantt chart (not the table). */
+  const bottomSheetMode = detailsPanelOpen || calendarPanelOpen || depPanelOpen;
+  const bottomSheetHeight = calendarPanelOpen ? 460 : 340;
+  /** Pixel offset from the workspace left edge where the Gantt pane begins.
+      The bottom sheet and its backdrop are offset by this so they do NOT
+      overlap the task-name table column. */
+  const ganttStartX =
+    (splitPx ?? Math.round(workspaceWidth * (workspaceWidth < 1100 ? 0.5 : 0.38))) + 4; // +4px divider
   const selectedPreds = selectedTaskUid
     ? predecessorMap.get(selectedTaskUid) ?? []
     : [];
@@ -4670,75 +4675,7 @@ export function SchedulingWorkspace({
           </div>
         </div>
 
-        {/* ── RIGHT RAIL — icon-only toggle buttons ──────
-            Single "Task" entry opens the side panel; Details, Progress,
-            Predecessors and Explain are tabs *inside* the panel — having
-            two rail buttons that opened the same panel was confusing. */}
-        <aside className="scheduler-right-rail" aria-label="Workspace panels">
-          <button
-            type="button"
-            onClick={() => openSidePanel("progress")}
-            disabled={!selectedTask}
-            className={`scheduler-rail-button ${
-              activeSidePanel === "details" || activeSidePanel === "progress"
-                ? "is-active"
-                : ""
-            }`}
-            title={selectedTask ? "Task" : "Select a task first"}
-          >
-            <FileText className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => openSidePanel("calendars")}
-            className={`scheduler-rail-button ${
-              activeSidePanel === "calendars" ? "is-active" : ""
-            }`}
-            title="Calendar Manager"
-          >
-            <CalendarDays className="h-4 w-4" />
-          </button>
-          {/* Recalculate Schedule — re-runs the full forward/backward
-              pass and refreshes every task's start_at / finish_at from
-              the current calendar + dependency graph. Useful after a
-              calendar change (e.g. fixing hours-per-day mismatch on an
-              older schedule that still has stale stored dates). */}
-          <button
-            type="button"
-            onClick={() => {
-              if (recalculateMutation.isPending) return;
-              const promise = recalculateMutation.mutateAsync();
-              toast.promise(promise, {
-                loading: "Recalculating schedule…",
-                success: "Schedule recalculated",
-                error: (err) =>
-                  `Recalculation failed: ${
-                    err instanceof Error ? err.message : "unknown error"
-                  }`,
-              });
-            }}
-            disabled={recalculateMutation.isPending}
-            className="scheduler-rail-button"
-            title="Recalculate Schedule — refresh start/finish dates from the current calendar"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${
-                recalculateMutation.isPending ? "animate-spin" : ""
-              }`}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => openSidePanel("links")}
-            disabled={!selectedTask}
-            className={`scheduler-rail-button ${
-              activeSidePanel === "links" ? "is-active" : ""
-            }`}
-            title={selectedTask ? "Dependency Links" : "Select a task first"}
-          >
-            <Link2 className="h-4 w-4" />
-          </button>
-        </aside>
+        {/* Right rail removed — panel buttons moved to horizontal floating action bar */}
 
         {/* ── SIDE PANELS — replace Gantt area when open ────
             Task Details / Progress now render as a bottom sheet
@@ -5339,25 +5276,50 @@ export function SchedulingWorkspace({
         </div>
       )}
 
-      {/* ── Task Details bottom sheet ──
-          Spans the full workspace width, anchored at the bottom.
-          Replaces the prior right-side detail drawer. */}
+      {/* ── Full-workspace backdrop — blurs entire screen (table + gantt) when
+          any panel is open. Floating action bar sits at z-index 40 above
+          this z-28 layer so it stays fully clickable. */}
+      {bottomSheetMode && (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            background: "rgba(0,0,0,0.28)",
+            backdropFilter: "blur(3px)",
+            WebkitBackdropFilter: "blur(3px)",
+            zIndex: 28,
+            cursor: "pointer",
+            transition: "opacity 200ms ease",
+          }}
+          onClick={() => setActiveSidePanel(null)}
+          title="Click to close panel"
+        />
+      )}
+
+      {/* ── Panel bottom sheet ──
+          Anchored under the Gantt chart only (left = ganttStartX).
+          Does NOT overlap the task-name table column. */}
       {bottomSheetMode && sidePanelContent && (
         <div
           className="scheduler-bottom-sheet"
           style={{
             position: "absolute",
-            left: 0,
+            left: ganttStartX,
             right: 0,
             bottom: 0,
             height: bottomSheetHeight,
             background: "var(--bg-panel)",
-            borderTop: "1px solid var(--border-default)",
-            boxShadow: "0 -10px 30px rgba(0,0,0,0.35)",
+            borderTop: "2px solid var(--brand-teal)",
+            borderLeft: "1px solid var(--border-default)",
+            boxShadow: "0 -12px 40px rgba(0,0,0,0.40)",
             zIndex: 30,
             overflow: "hidden",
             display: "flex",
             flexDirection: "column",
+            animation: "sheet-rise 200ms cubic-bezier(.16,.84,.32,1) both",
           }}
         >
           <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -5366,98 +5328,162 @@ export function SchedulingWorkspace({
         </div>
       )}
 
-      {/* ── Floating vertical action toolbar ──
-          Quick access to the most-used row actions. Anchored at the
-          right edge, vertically centered. Shifts up to clear the
-          bottom sheet when it opens. */}
+      {/* ── Horizontal floating action bar ──
+          Two separate pill groups: panel-openers left, row-actions right.
+          Shifts up with the bottom sheet. Centered over the Gantt area. */}
       <div
-        className="scheduler-floating-toolbar"
+        className="scheduler-floating-hbar"
         style={{
           position: "absolute",
-          right: 12,
-          bottom: (bottomSheetMode ? bottomSheetHeight : 0) + 16,
+          bottom: (bottomSheetMode ? bottomSheetHeight : 0) + 14,
+          left: "50%",
+          transform: "translateX(-50%)",
           zIndex: 40,
           display: "flex",
-          flexDirection: "column",
-          gap: 4,
-          padding: 6,
-          background: "var(--bg-panel)",
-          border: "1px solid var(--border-default)",
-          borderRadius: 10,
-          boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
           transition: "bottom 220ms cubic-bezier(.16,.84,.32,1)",
+          whiteSpace: "nowrap",
+          userSelect: "none",
         }}
       >
-        <button
-          type="button"
-          onClick={handleAddTask}
-          className="scheduler-icon-btn"
-          title="Add task"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (selectedTaskUids.length > 1) bulkIndent(selectedTaskUids);
-            else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, true);
-          }}
-          disabled={!selectedTaskUid && selectedTaskUids.length === 0}
-          className="scheduler-icon-btn"
-          title="Indent"
-        >
-          <IndentIncrease className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (selectedTaskUids.length > 1) bulkOutdent(selectedTaskUids);
-            else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, false);
-          }}
-          disabled={!selectedTaskUid && selectedTaskUids.length === 0}
-          className="scheduler-icon-btn"
-          title="Outdent"
-        >
-          <IndentDecrease className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={handleDeleteSelectedTask}
-          disabled={selectedTaskUids.length === 0 && !selectedTaskUid}
-          className="scheduler-icon-btn"
-          title="Delete"
-          style={{ color: "#FCA5A5" }}
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
-        <div style={{ height: 1, background: "var(--border-subtle)", margin: "2px 4px" }} />
-        <button
-          type="button"
-          onClick={handleUndoClick}
-          disabled={undoCount === 0}
-          className="scheduler-icon-btn"
-          title="Undo (Ctrl+Z)"
-        >
-          <Undo2 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={handleRedoClick}
-          disabled={redoCount === 0}
-          className="scheduler-icon-btn"
-          title="Redo (Ctrl+Y)"
-        >
-          <Redo2 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => reorderByDateMutation.mutate()}
-          disabled={reorderByDateMutation.isPending || tasks.length === 0}
-          className="scheduler-icon-btn"
-          title="Sort by date"
-        >
-          <ArrowUpDown className="h-4 w-4" />
-        </button>
+        {/* ── GROUP 1: Panel openers ── */}
+        <div className="scheduler-hbar-group">
+          <button
+            type="button"
+            onClick={() => openSidePanel("progress")}
+            disabled={!selectedTask}
+            className={`scheduler-hbar-btn ${
+              activeSidePanel === "details" || activeSidePanel === "progress" ? "is-active" : ""
+            }`}
+            title={selectedTask ? "Task details" : "Select a task first"}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Task</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openSidePanel("calendars")}
+            className={`scheduler-hbar-btn ${activeSidePanel === "calendars" ? "is-active" : ""}`}
+            title="Calendar Manager"
+          >
+            <CalendarDays className="h-4 w-4" />
+            <span>Calendar</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (recalculateMutation.isPending) return;
+              const promise = recalculateMutation.mutateAsync();
+              toast.promise(promise, {
+                loading: "Recalculating schedule…",
+                success: "Schedule recalculated",
+                error: (err) =>
+                  `Recalculation failed: ${
+                    err instanceof Error ? err.message : "unknown error"
+                  }`,
+              });
+            }}
+            disabled={recalculateMutation.isPending}
+            className="scheduler-hbar-btn"
+            title="Recalculate Schedule — refresh start/finish dates from the current calendar"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${recalculateMutation.isPending ? "animate-spin" : ""}`}
+            />
+            <span>Recalculate</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openSidePanel("links")}
+            disabled={!selectedTask}
+            className={`scheduler-hbar-btn ${activeSidePanel === "links" ? "is-active" : ""}`}
+            title={selectedTask ? "Dependency Links" : "Select a task first"}
+          >
+            <Link2 className="h-4 w-4" />
+            <span>Dependency</span>
+          </button>
+        </div>
+
+        {/* ── GROUP 2: Row actions ── */}
+        <div className="scheduler-hbar-group">
+          <button
+            type="button"
+            onClick={handleAddTask}
+            className="scheduler-hbar-btn scheduler-hbar-btn-accent"
+            title="Add task"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Task</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedTaskUids.length > 1) bulkIndent(selectedTaskUids);
+              else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, true);
+            }}
+            disabled={!selectedTaskUid && selectedTaskUids.length === 0}
+            className="scheduler-hbar-btn"
+            title="Indent (Alt+Shift+Right)"
+          >
+            <IndentIncrease className="h-4 w-4" />
+            <span>Indent</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (selectedTaskUids.length > 1) bulkOutdent(selectedTaskUids);
+              else if (selectedTaskUid) handleIndentOutdent(selectedTaskUid, false);
+            }}
+            disabled={!selectedTaskUid && selectedTaskUids.length === 0}
+            className="scheduler-hbar-btn"
+            title="Outdent (Alt+Shift+Left)"
+          >
+            <IndentDecrease className="h-4 w-4" />
+            <span>Outdent</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDeleteSelectedTask}
+            disabled={selectedTaskUids.length === 0 && !selectedTaskUid}
+            className="scheduler-hbar-btn scheduler-hbar-btn-danger"
+            title="Delete task (Ctrl+Delete)"
+          >
+            <Trash2 className="h-4 w-4" />
+            <span>Delete</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleUndoClick}
+            disabled={undoCount === 0}
+            className="scheduler-hbar-btn"
+            title="Undo (Ctrl+Z)"
+          >
+            <Undo2 className="h-4 w-4" />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleRedoClick}
+            disabled={redoCount === 0}
+            className="scheduler-hbar-btn"
+            title="Redo (Ctrl+Y)"
+          >
+            <Redo2 className="h-4 w-4" />
+            <span>Redo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => reorderByDateMutation.mutate()}
+            disabled={reorderByDateMutation.isPending || tasks.length === 0}
+            className="scheduler-hbar-btn"
+            title="Reorder tasks by start date"
+          >
+            <ArrowUpDown className="h-4 w-4" />
+            <span>Reorder</span>
+          </button>
+        </div>
       </div>
     </div>
   );

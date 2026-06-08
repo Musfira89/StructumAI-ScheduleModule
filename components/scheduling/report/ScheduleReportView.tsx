@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { Activity, Building2, ChevronDown, Diamond, Loader2, Search } from "lucide-react";
+import { Activity, ChevronDown, Diamond, Loader2, Search } from "lucide-react";
 import { useScheduleBootstrap } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { displayTaskName, formatGridDate } from "@/lib/grid-helpers";
@@ -732,156 +732,218 @@ export function ScheduleReportView({
             <header
               className="schedule-report-header"
               style={{
-                display: page.pageNumber === 1 ? "flex" : "none",
-                alignItems: "flex-start",
-                justifyContent: "space-between",
-                gap: 16,
+                display: page.pageNumber === 1 ? "block" : "none",
                 borderBottom: "1px solid var(--border-default)",
-                paddingBottom: 12,
+                paddingBottom: 10,
                 marginBottom: 12,
               }}
             >
-              <div>
+              {/* Row 1: project name (left) + report buttons (right) */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
                 <div
                   style={{
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: 700,
                     color: "var(--text-bright)",
                     letterSpacing: "-0.01em",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {schedule.name}
                 </div>
-                <div
-                  style={{
-                    marginTop: 4,
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: 6,
-                    fontSize: 12,
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <span>{page.subtitle}</span>
-                  <span style={{ opacity: 0.35, fontSize: 10 }}>•</span>
-                  <span>{scopeLabel}</span>
-                  <span style={{ opacity: 0.35, fontSize: 10 }}>•</span>
-                  <span>
-                    Page {page.pageNumber} of {page.pageCount}
-                  </span>
-                  <span style={{ opacity: 0.35, fontSize: 10 }}>•</span>
-                  <span>Generated {generatedAtLabel}</span>
-                </div>
-                {workingHoursSummary ? (
-                  <div
+
+                {/* Right: Daily Report (outlined) + Structum (teal filled with logo) */}
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                  {/* Daily Report outlined button */}
+                  <span
                     style={{
-                      marginTop: 6,
-                      maxWidth: 1040,
-                      color: "var(--text-secondary)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "5px 11px",
+                      border: `1px solid ${theme === "light" ? "#CBD5E1" : "rgba(255,255,255,0.18)"}`,
+                      borderRadius: 6,
+                      background: "transparent",
+                      color: "var(--text-primary)",
                       fontSize: 11,
-                      lineHeight: 1.45,
+                      fontWeight: 500,
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    <span style={{ fontWeight: 700 }}>Working hours:</span>{" "}
-                    <span>{workingHoursSummary}</span>
-                  </div>
-                ) : null}
-                {healthBreakdown && page.pageNumber === 1 ? (
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0 }}>
+                      <rect x="1.5" y="1" width="9" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.4"/>
+                      <path d="M3.5 4h5M3.5 6h5M3.5 8h3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+                    </svg>
+                    {page.title === "DAILY REPORT" ? "Daily Report"
+                      : page.title === "WEEKLY REPORT" ? "Weekly Report"
+                      : page.title === "MONTHLY REPORT" ? "Monthly Report"
+                      : page.title === "QUARTERLY REPORT" ? "Quarterly Report"
+                      : page.title}
+                  </span>
+
+                  {/* Structum teal filled button with logo */}
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      padding: "5px 11px",
+                      borderRadius: 6,
+                      background: "var(--brand-teal, #2DBDB6)",
+                      border: "1px solid rgba(45,189,182,0.4)",
+                      color: "#0A1A1A",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      letterSpacing: "0.04em",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/sc-logo.png"
+                      alt=""
+                      style={{ height: 14, width: "auto", objectFit: "contain", display: "block", filter: "brightness(0)" }}
+                    />
+                    STRUCTUM
+                  </span>
+                </div>
+              </div>
+
+              {/* Row 2: subtitle · scope · page · generated */}
+              <div
+                style={{
+                  marginTop: 4,
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 5,
+                  fontSize: 11.5,
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <span>{page.subtitle}</span>
+                <span style={{ opacity: 0.35, fontSize: 9 }}>·</span>
+                <span>{scopeLabel}</span>
+                <span style={{ opacity: 0.35, fontSize: 9 }}>·</span>
+                <span>Page {page.pageNumber} of {page.pageCount}</span>
+                <span style={{ opacity: 0.35, fontSize: 9 }}>·</span>
+                <span>Generated {generatedAtLabel}</span>
+              </div>
+
+              {/* Row 3: health badge + metric pills (mature colors, rounded-md) */}
+              {healthBreakdown ? (() => {
+                const isHealthy = healthBreakdown.band === "healthy";
+                const isTrouble = healthBreakdown.band === "trouble";
+
+                const badgeBg  = isHealthy ? (theme === "light" ? "#F0FAF0" : "rgba(34,197,94,0.10)")
+                               : isTrouble ? (theme === "light" ? "#FEF2F2" : "rgba(239,68,68,0.10)")
+                               :             (theme === "light" ? "#FFF8F0" : "rgba(245,158,11,0.10)");
+                const badgeBorder = isHealthy ? (theme === "light" ? "#86EFAC" : "rgba(34,197,94,0.28)")
+                                  : isTrouble ? (theme === "light" ? "#FCA5A5" : "rgba(239,68,68,0.28)")
+                                  :             (theme === "light" ? "#FCD34D" : "rgba(245,158,11,0.28)");
+                const badgeText = isHealthy ? "#166534" : isTrouble ? "#991B1B" : "#92400E";
+                const dotColor  = isHealthy ? "#22C55E" : isTrouble ? "#DC2626" : "#D97706";
+
+                const metricPill = (value: number, label: string, ratioLabel?: string) => {
+                  const isZero = value === 0;
+                  const bg   = isZero
+                    ? (theme === "light" ? "#F0FAF0" : "rgba(34,197,94,0.09)")
+                    : (theme === "light" ? "#FFF8F0" : "rgba(245,158,11,0.10)");
+                  const border = isZero
+                    ? (theme === "light" ? "#86EFAC" : "rgba(34,197,94,0.22)")
+                    : (theme === "light" ? "#FCD34D" : "rgba(245,158,11,0.25)");
+                  const txt  = isZero
+                    ? (theme === "light" ? "#166534" : "#86EFAC")
+                    : (theme === "light" ? "#78350F" : "#FCD34D");
+                  return (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 5,
+                        padding: "3px 8px",
+                        borderRadius: 5,  /* rounded-md, not pill */
+                        border: `1px solid ${border}`,
+                        background: bg,
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: txt,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {label} <strong style={{ fontWeight: 700 }}>{ratioLabel ?? String(value)}</strong>
+                    </span>
+                  );
+                };
+
+                return (
                   <div
                     style={{
-                      marginTop: 10,
+                      marginTop: 8,
                       display: "flex",
                       alignItems: "center",
-                      gap: 12,
-                      padding: "8px 12px",
-                      borderRadius: 6,
-                      background:
-                        healthBreakdown.band === "healthy"
-                          ? "rgba(34,197,94,0.10)"
-                          : healthBreakdown.band === "risk"
-                          ? "rgba(245,158,11,0.10)"
-                          : "rgba(239,68,68,0.10)",
-                      border: `1px solid ${
-                        healthBreakdown.band === "healthy"
-                          ? "rgba(34,197,94,0.28)"
-                          : healthBreakdown.band === "risk"
-                          ? "rgba(245,158,11,0.28)"
-                          : "rgba(239,68,68,0.28)"
-                      }`,
-                      fontSize: 11,
-                      color: "var(--text-secondary)",
+                      gap: 6,
                       flexWrap: "wrap",
                     }}
                   >
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <Activity size={12} />
-                      <strong style={{ color: "var(--text-primary)" }}>Health:</strong>
-                      <span
-                        style={{
-                          fontWeight: 800,
-                          color:
-                            healthBreakdown.band === "healthy"
-                              ? "#22C55E"
-                              : healthBreakdown.band === "risk"
-                              ? "#F59E0B"
-                              : "#EF4444",
-                        }}
-                      >
-                        {healthBreakdown.score}% — {healthBreakdown.bandLabel}
-                      </span>
+                    {/* Health badge — rounded-md */}
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "4px 10px",
+                        borderRadius: 5,
+                        background: badgeBg,
+                        border: `1px solid ${badgeBorder}`,
+                        fontSize: 11,
+                        fontWeight: 700,
+                        color: badgeText,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: dotColor, flexShrink: 0, display: "inline-block" }} />
+                      Health {healthBreakdown.score}% — {healthBreakdown.bandLabel}
                     </span>
-                    <span style={{ opacity: 0.4 }}>|</span>
-                    <span>Overdue: <strong>{healthBreakdown.overdueCount}</strong></span>
-                    <span>Negative float: <strong>{healthBreakdown.negativeFloatCount}</strong></span>
-                    <span>Deadline risk: <strong>{healthBreakdown.deadlineRiskCount}</strong></span>
-                    <span>Critical: <strong>{healthBreakdown.criticalCount}</strong> of {healthBreakdown.totalLeafTasks}</span>
+
+                    {/* Thin divider after health badge */}
+                    <span style={{ width: 1, height: 14, background: "var(--border-default)", flexShrink: 0 }} />
+
+                    {metricPill(healthBreakdown.overdueCount, "Overdue")}
+                    {metricPill(healthBreakdown.negativeFloatCount, "Negative float")}
+                    {metricPill(healthBreakdown.deadlineRiskCount, "Deadline risk")}
+                    {metricPill(
+                      healthBreakdown.criticalCount,
+                      "Critical",
+                      `${healthBreakdown.criticalCount} / ${healthBreakdown.totalLeafTasks}`
+                    )}
                   </div>
-                ) : null}
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  flexShrink: 0,
-                }}
-              >
-                <span
+                );
+              })() : null}
+
+              {/* Row 4: working hours — own row, small muted */}
+              {workingHoursSummary ? (
+                <div
                   style={{
-                    borderRadius: 999,
-                    padding: "5px 11px",
-                    background: "rgba(45,189,182,0.14)",
-                    color: "var(--brand-teal)",
-                    fontSize: 10,
-                    fontWeight: 700,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.08em",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {page.title}
-                </span>
-                <span
-                  style={{
-                    width: 1,
-                    height: 16,
-                    background: "var(--border-default)",
-                    flexShrink: 0,
-                  }}
-                />
-                <span
-                  style={{
+                    marginTop: 6,
                     fontSize: 11,
-                    fontWeight: 800,
-                    color: "var(--brand-teal)",
-                    letterSpacing: "0.1em",
-                    whiteSpace: "nowrap",
+                    color: "var(--text-tertiary)",
+                    lineHeight: 1.4,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 5,
                   }}
                 >
-                  STRUCTUM
-                </span>
-              </div>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0, opacity: 0.5 }}>
+                    <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.2"/>
+                    <path d="M6 3.5V6l1.5 1.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+                  </svg>
+                  {workingHoursSummary}
+                </div>
+              ) : null}
             </header>
 
             <div
@@ -1115,85 +1177,143 @@ export function ScheduleReportView({
               </div>
             </div>
 
-            {page.pageNumber === page.pageCount && (specialNotes || showLogo) ? (
-              <div
-                className="schedule-report-footer-block"
-                style={{
-                  marginTop: 14,
-                  display: "grid",
-                  gridTemplateColumns: showLogo && specialNotes ? "1fr auto" : "1fr",
-                  gap: 16,
-                  alignItems: "flex-start",
-                  paddingTop: 12,
-                  borderTop: "1px solid var(--border-default)",
-                }}
-              >
-                {specialNotes ? (
-                  <div>
-                    <div
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.06em",
-                        color: "var(--text-tertiary)",
-                        marginBottom: 4,
-                      }}
-                    >
-                      Special notes
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        lineHeight: 1.5,
-                        color: "var(--text-secondary)",
-                        whiteSpace: "pre-wrap",
-                        maxWidth: 1200,
-                      }}
-                    >
-                      {specialNotes}
-                    </div>
+            {/* ── Last-page footer: special notes (65%) + logo (35%) ── */}
+            {page.pageNumber === page.pageCount && (specialNotes || showLogo) ? (() => {
+              const noteLines = specialNotes
+                ? specialNotes
+                    .split("\n")
+                    .map((l) => l.replace(/^[•\-\*\d+\.◦▪]\s*/, "").trim())
+                    .filter((l) => l.length > 0)
+                : [];
+
+              return (
+                <div
+                  className="schedule-report-footer-block"
+                  style={{
+                    marginTop: 14,
+                    display: "flex",
+                    alignItems: "stretch",
+                    gap: 0,
+                    paddingTop: 14,
+                    borderTop: "1px solid var(--border-default)",
+                  }}
+                >
+                  {/* Left 65%: Special Notes in a bordered textbox */}
+                  <div style={{ flex: "0 0 65%", paddingRight: 20 }}>
+                    {noteLines.length > 0 ? (
+                      <>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                            marginBottom: 10,
+                          }}
+                        >
+                          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" style={{ color: "var(--text-tertiary)", flexShrink: 0 }}>
+                            <rect x="1" y="1" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.5"/>
+                            <path d="M3 4.5h6M3 6.5h6M3 8.5h4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+                          </svg>
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              textTransform: "uppercase",
+                              letterSpacing: "0.08em",
+                              color: "var(--text-tertiary)",
+                            }}
+                          >
+                            Special Notes
+                          </span>
+                        </div>
+                        {/* Bordered text box for notes */}
+                        <div
+                          style={{
+                            border: "1px solid var(--border-default)",
+                            borderRadius: 6,
+                            padding: "12px 14px",
+                            background: theme === "light" ? "#F8FAFC" : "rgba(255,255,255,0.03)",
+                          }}
+                        >
+                          <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                            {noteLines.map((line, i) => (
+                              <li key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                                <span
+                                  style={{
+                                    color: "var(--brand-teal)",
+                                    fontWeight: 700,
+                                    fontSize: 15,
+                                    lineHeight: "1.4",
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  •
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    lineHeight: 1.65,
+                                    color: "var(--text-secondary)",
+                                    textAlign: "justify",
+                                  }}
+                                >
+                                  {line}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </>
+                    ) : null}
                   </div>
-                ) : null}
-                {showLogo ? (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      gap: 4,
-                      minWidth: 80,
-                    }}
-                  >
+
+                  {/* Right 35%: Logo only, centered, padded */}
+                  {showLogo ? (
                     <div
                       style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 10,
+                        flex: "0 0 35%",
+                        paddingLeft: 20,
+                        borderLeft: "1px solid var(--border-default)",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        background: "rgba(45,189,182,0.10)",
-                        border: "1px dashed rgba(45,189,182,0.40)",
-                      }}
-                      title="Company logo placeholder"
-                    >
-                      <Building2 size={26} style={{ color: "var(--brand-teal)" }} />
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 9,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.08em",
-                        color: "var(--text-tertiary)",
+                        padding: "8px 24px",
                       }}
                     >
-                      Company logo
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/sc-logo.png"
+                        alt="Company logo"
+                        style={{
+                          maxHeight: 90,
+                          maxWidth: "100%",
+                          objectFit: "contain",
+                          display: "block",
+                        }}
+                      />
                     </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+                  ) : null}
+                </div>
+              );
+            })() : null}
+
+            {/* ── Per-page footer strip (appears on every page) ── */}
+            <div
+              className="schedule-report-page-footer"
+              style={{
+                marginTop: 10,
+                paddingTop: 7,
+                borderTop: "1px solid var(--border-default)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                fontSize: 11,
+                color: "var(--text-tertiary)",
+              }}
+            >
+              <span>Page {page.pageNumber} of {page.pageCount} · Confidential</span>
+              <span>© {new Date().getFullYear()} Structum Pty Ltd</span>
+            </div>
           </section>
         );
       })}
