@@ -118,6 +118,14 @@ export function useScheduleBootstrap(
       primeScheduleCaches(queryClient, projectId, scheduleId, payload);
       return payload;
     },
+    // Always revalidate the workspace on mount. The bootstrap payload
+    // (schedule + tasks + deps) is persisted to sessionStorage, so without
+    // this a hydrated cache can render tasks for a schedule state that no
+    // longer exists in the DB. Acting on those phantom tasks (e.g. bulk
+    // delete) then 404s because the server can't find the schedule/tasks.
+    // The persisted cache still paints instantly; this just verifies it.
+    staleTime: 0,
+    refetchOnMount: "always",
     retry: (count, error: any) => {
       if (error?.response?.status === 404) return false;
       return count < 2;

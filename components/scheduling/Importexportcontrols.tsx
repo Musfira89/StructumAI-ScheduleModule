@@ -373,17 +373,26 @@ export function ImportExportControls({
         { timeout: 180000 }
       );
       const finalJob = await pollImportStatus(res.data.data.id);
+      // Always invalidate so the UI reflects whatever the server committed,
+      // even if polling timed out before seeing "completed".
+      qc.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      qc.invalidateQueries({ queryKey: ["dependencies", projectId, scheduleId] });
       if (finalJob.status === "completed") {
         toast.dismiss("import-confirm-loading");
         toast.success(`Imported ${finalJob.result.created_tasks ?? 0} tasks.`);
-        qc.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
-        qc.invalidateQueries({ queryKey: ["dependencies", projectId, scheduleId] });
         setWizardOpen(false);
         resetWizard();
-      } else {
+      } else if (finalJob.status === "failed") {
         toast.dismiss("import-confirm-loading");
         setPreview((p) => (p ? { ...p, job: finalJob, errors: finalJob.errors } : p));
         toast.error("Import failed. Review the warning report.");
+      } else {
+        // Still processing after 90 s — close wizard and let the invalidation
+        // above refresh the grid once the server eventually finishes.
+        toast.dismiss("import-confirm-loading");
+        toast.success("Import is still processing — the schedule will refresh automatically.");
+        setWizardOpen(false);
+        resetWizard();
       }
     } catch (err) {
       toast.dismiss("import-confirm-loading");
@@ -394,14 +403,17 @@ export function ImportExportControls({
   }
 
   async function pollImportStatus(jobId: string): Promise<ImportJob> {
-    for (let i = 0; i < 20; i++) {
+    // Poll for up to 90 seconds (90 × 1 000 ms). Large schedules with many
+    // tasks and a recalculation pass can easily exceed the old 16-second limit.
+    for (let i = 0; i < 90; i++) {
       const res = await api.get<ApiEnvelope<ImportJob>>(
         `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
       );
       const job = res.data.data;
       if (job.status === "completed" || job.status === "failed") return job;
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, 1000));
     }
+    // Final check after timeout
     const res = await api.get<ApiEnvelope<ImportJob>>(
       `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
     );

@@ -134,7 +134,7 @@ const CalendarManagerPanel = dynamic(
 );
 const ImportExportControls = dynamic(
   () =>
-    import("./Importexportcontrols").then((mod) => mod.ImportExportControls),
+    import("./ImportExportControls").then((mod) => mod.ImportExportControls),
   { ssr: false }
 );
 

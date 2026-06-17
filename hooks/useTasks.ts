@@ -342,7 +342,10 @@ export function useDeleteTask(projectId: string, scheduleId: string) {
       >(`/projects/${projectId}/schedules/${scheduleId}/tasks/${taskUid}`);
       return response.data.data;
     },
-    onMutate: () => {
+    onMutate: async () => {
+      // Cancel any in-flight fetches so they don't overwrite the delete result
+      await queryClient.cancelQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      await queryClient.cancelQueries({ queryKey: ["dependencies", projectId, scheduleId] });
       toast.loading("Deleting task...", { id: "task-delete" });
     },
     onSuccess: (data) => {
@@ -362,7 +365,22 @@ export function useDeleteTask(projectId: string, scheduleId: string) {
     },
     onError: (error: any) => {
       toast.dismiss("task-delete");
+      // 404 → the row is stale (task/schedule gone on the server). Refresh
+      // the bootstrap so the grid reconciles instead of stranding a phantom row.
+      const status = error?.response?.status;
+      if (status === 404) {
+        queryClient.invalidateQueries({
+          queryKey: ["schedule-bootstrap", projectId, scheduleId],
+        });
+        toast.error("That task no longer exists. Refreshed the schedule.");
+        return;
+      }
       toast.error(error?.response?.data?.message ?? "Failed to delete task");
+    },
+    onSettled: () => {
+      // Always sync from server after delete to confirm state is consistent
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      queryClient.invalidateQueries({ queryKey: ["dependencies", projectId, scheduleId] });
     },
   });
 }
@@ -378,7 +396,10 @@ export function useDeleteTasks(projectId: string, scheduleId: string) {
       });
       return response.data.data;
     },
-    onMutate: () => {
+    onMutate: async () => {
+      // Cancel any in-flight fetches so they don't overwrite the delete result
+      await queryClient.cancelQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      await queryClient.cancelQueries({ queryKey: ["dependencies", projectId, scheduleId] });
       toast.loading("Deleting tasks...", { id: "tasks-delete" });
     },
     onSuccess: (data) => {
@@ -398,7 +419,25 @@ export function useDeleteTasks(projectId: string, scheduleId: string) {
     },
     onError: (error: any) => {
       toast.dismiss("tasks-delete");
+      // A 404 means the server couldn't find the schedule or any of the
+      // selected tasks — i.e. the rows on screen are stale (the schedule
+      // state changed underneath us). Force a fresh bootstrap so the grid
+      // reconciles with reality instead of leaving phantom rows behind,
+      // and tell the user plainly rather than implying the delete failed.
+      const status = error?.response?.status;
+      if (status === 404) {
+        queryClient.invalidateQueries({
+          queryKey: ["schedule-bootstrap", projectId, scheduleId],
+        });
+        toast.error("Those tasks no longer exist. Refreshed the schedule.");
+        return;
+      }
       toast.error(error?.response?.data?.message ?? "Failed to delete tasks");
+    },
+    onSettled: () => {
+      // Always sync from server after bulk delete to confirm state is consistent
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId, scheduleId] });
+      queryClient.invalidateQueries({ queryKey: ["dependencies", projectId, scheduleId] });
     },
   });
 }

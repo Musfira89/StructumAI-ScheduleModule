@@ -29,7 +29,11 @@ import { Toaster } from "sonner";
 // Old browsers will silently drop the stale entry and refetch — this
 // is the single most reliable way to clear bad cached state across
 // every user after a deploy without nuking the entire origin.
-const CACHE_KEY = "structum-query-cache-v5";
+// v6: schedule list now revalidates on mount (refetchOnMount:"always").
+// Bumping the key drops any persisted cache that still holds phantom
+// schedule IDs from a previous DB state so users don't have to clear
+// their cache manually.
+const CACHE_KEY = "structum-query-cache-v6";
 const TTL_MS = 30 * 60 * 1000;
 const PERSISTED_QUERY_KEYS = new Set([
   "schedule",

@@ -20,7 +20,15 @@ export function useSchedules(projectId: string) {
       );
       return response.data.data.schedules;
     },
-    staleTime: 5 * 60 * 1000,
+    // The schedule list is the entry point — it decides which schedules are
+    // openable. The global default is refetchOnMount:false, which means a
+    // list hydrated from sessionStorage can show "phantom" cards for
+    // schedules that were deleted (or belong to a different DB state) since
+    // the cache was written. Clicking those phantoms 404s on bootstrap.
+    // Force a background revalidation on every mount so the persisted cache
+    // still paints instantly, but ghosts are dropped within one round-trip.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }
 

@@ -536,7 +536,7 @@ function InteractiveGanttRowInner({
             chunks render a 1px connector line (same colour) so the eye
             reads the summary as one continuous timeline that visibly
             breaks at weekends/holidays. */}
-        {barSegments.map((seg, idx) => {
+        {(barSegments ?? []).map((seg, idx) => {
           const prev = barSegments[idx - 1];
           const next = barSegments[idx + 1];
           if (seg.isWorking) {
