@@ -8,6 +8,7 @@ import {
   apiSuccess,
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   apiUnprocessable,
@@ -34,7 +35,7 @@ export const dependenciesController = {
       const deps = await dependenciesRepository.findBySchedule(scheduleId);
       return apiSuccess({ dependencies: deps }, `Loaded ${deps.length} dependencies`);
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -107,7 +108,7 @@ export const dependenciesController = {
       );
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -147,7 +148,7 @@ export const dependenciesController = {
       );
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -183,7 +184,7 @@ export const dependenciesController = {
         "Dependency deleted"
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

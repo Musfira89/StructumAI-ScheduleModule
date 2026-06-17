@@ -14,6 +14,7 @@ import {
   apiSuccess,
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiValidationError,
   getRequestContext,
@@ -38,7 +39,7 @@ export const templatesController = {
         `Loaded ${templates.length} templates`
       );
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -54,6 +55,7 @@ export const templatesController = {
 
       const template = await templatesRepository.createFromSchedule(
         ctx.tenantId,
+        projectId,
         data.schedule_id,
         {
           name: data.name,
@@ -67,7 +69,7 @@ export const templatesController = {
       if (err instanceof ZodError) return apiValidationError(err);
       if ((err as Error).message === "Schedule not found")
         return apiNotFound("Schedule");
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -76,11 +78,12 @@ export const templatesController = {
    */
   async getOne(req: NextRequest, projectId: string, templateId: string) {
     try {
-      const template = await templatesRepository.findById(templateId);
+      const ctx = getRequestContext(req);
+      const template = await templatesRepository.findVisibleById(ctx.tenantId, templateId);
       if (!template) return apiNotFound("Template");
       return apiSuccess({ template });
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -89,16 +92,17 @@ export const templatesController = {
    */
   async remove(req: NextRequest, projectId: string, templateId: string) {
     try {
-      const template = await templatesRepository.findById(templateId);
+      const ctx = getRequestContext(req);
+      const template = await templatesRepository.findVisibleById(ctx.tenantId, templateId);
       if (!template) return apiNotFound("Template");
       if (template.is_builtin) {
         return apiError("Built-in templates cannot be deleted", 403, "FORBIDDEN");
       }
-      const deleted = await templatesRepository.remove(templateId);
+      const deleted = await templatesRepository.remove(ctx.tenantId, templateId);
       if (!deleted) return apiError("Delete failed", 500, "INTERNAL_ERROR");
       return apiSuccess({ template_id: templateId }, "Template deleted");
     } catch (err) {
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 
@@ -147,7 +151,7 @@ export const templatesController = {
       if (err instanceof ZodError) return apiValidationError(err);
       if ((err as Error).message === "Template not found")
         return apiNotFound("Template");
-      return apiError((err as Error).message, 500, "INTERNAL_ERROR");
+      return apiFromError(err, 500, "INTERNAL_ERROR");
     }
   },
 };

@@ -16,7 +16,7 @@ export function useSavedViews(projectId: string, scheduleId: string) {
     queryKey: ["saved-views", projectId, scheduleId],
     queryFn: async () => {
       const response = await api.get<Envelope<{ views: SavedView[] }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/views`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/views`
       );
       return response.data.data.views;
     },
@@ -29,7 +29,7 @@ export function useCreateSavedView(projectId: string, scheduleId: string) {
   return useMutation({
     mutationFn: async (input: SavedViewCreate) => {
       const response = await api.post<Envelope<{ view: SavedView }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/views`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/views`,
         input
       );
       return response.data.data.view;
@@ -52,7 +52,7 @@ export function useUpdateSavedView(projectId: string, scheduleId: string) {
   return useMutation({
     mutationFn: async ({ viewId, patch }: { viewId: string; patch: SavedViewUpdate }) => {
       const response = await api.patch<Envelope<{ view: SavedView }>>(
-        `/projects/${projectId}/schedules/${scheduleId}/views/${viewId}`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/views/${viewId}`,
         patch
       );
       return response.data.data.view;
@@ -69,7 +69,7 @@ export function useDeleteSavedView(projectId: string, scheduleId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (viewId: string) => {
-      await api.delete(`/projects/${projectId}/schedules/${scheduleId}/views/${viewId}`);
+      await api.delete(`/api/v1/projects/${projectId}/schedules/${scheduleId}/views/${viewId}`);
       return viewId;
     },
     onSuccess: (viewId) => {

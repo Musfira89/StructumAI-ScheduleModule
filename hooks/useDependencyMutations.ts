@@ -48,7 +48,7 @@ export function useCreateDependency(projectId: string, scheduleId: string) {
     mutationFn: async (input: DependencyCreate) => {
       const response = await api.post<
         Envelope<{ dependency: Dependency; dependencies: Dependency[]; patches?: TaskPatch[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/dependencies`, input);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/dependencies`, input);
       return response.data.data;
     },
     onSuccess: (data) => {
@@ -68,7 +68,7 @@ export function useUpdateDependency(projectId: string, scheduleId: string) {
     mutationFn: async ({ depId, patch }: { depId: string; patch: DependencyUpdate }) => {
       const response = await api.patch<
         Envelope<{ dependency: Dependency; dependencies: Dependency[]; patches?: TaskPatch[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/dependencies/${depId}`, patch);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/dependencies/${depId}`, patch);
       return response.data.data;
     },
     onSuccess: (data) => {
@@ -88,7 +88,7 @@ export function useDeleteDependency(projectId: string, scheduleId: string) {
     mutationFn: async (depId: string) => {
       const response = await api.delete<
         Envelope<{ dependencies: Dependency[]; patches?: TaskPatch[] }>
-      >(`/projects/${projectId}/schedules/${scheduleId}/dependencies/${depId}`);
+      >(`/api/v1/projects/${projectId}/schedules/${scheduleId}/dependencies/${depId}`);
       return response.data.data;
     },
     onSuccess: (data) => {

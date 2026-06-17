@@ -9,12 +9,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { FolderKanban, LayoutList, Loader2, Pencil, Check, X } from "lucide-react";
+import { LayoutList, Loader2, Pencil, Check, X } from "lucide-react";
 import { useScheduleBootstrap, useUpdateSchedule } from "@/hooks/useSchedule";
 import { useHydrated } from "@/hooks/useHydrated";
 import { SchedulingWorkspace } from "@/components/scheduling/Schedulingworkspace";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { computeEffectiveHoursPerDay } from "@/lib/scheduling/calendar-resolver";
+import { ProjectSwitcher } from "@/app/components/ProjectSwitcher";
 
 interface PageProps {
   params: Promise<{ projectId: string; scheduleId: string }>;
@@ -174,6 +175,12 @@ export default function SchedulePage({ params }: PageProps) {
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>
+          <span
+            className="mx-1 h-5 w-px"
+            style={{ background: "var(--border-default)" }}
+            aria-hidden
+          />
+          <ProjectSwitcher currentProjectId={projectId} />
         </div>
 
         {/* Right — theme toggle + All Schedules link + editable schedule name */}

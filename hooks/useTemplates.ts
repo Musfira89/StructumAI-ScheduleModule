@@ -19,7 +19,7 @@ export function useTemplates(projectId: string) {
     queryFn: async () => {
       const response = await api.get<
         Envelope<{ templates: ScheduleTemplate[] }>
-      >(`/projects/${projectId}/templates`);
+      >(`/api/v1/projects/${projectId}/templates`);
       return response.data.data.templates;
     },
     staleTime: 10 * 60 * 1000, // templates don't change often
@@ -35,7 +35,7 @@ export function useTemplate(projectId: string, templateId: string | null) {
       if (!templateId) return null;
       const response = await api.get<
         Envelope<{ template: ScheduleTemplate }>
-      >(`/projects/${projectId}/templates/${templateId}`);
+      >(`/api/v1/projects/${projectId}/templates/${templateId}`);
       return response.data.data.template;
     },
     enabled: !!templateId,
@@ -55,7 +55,7 @@ export function useSaveAsTemplate(projectId: string) {
     }) => {
       const response = await api.post<
         Envelope<{ template: ScheduleTemplate }>
-      >(`/projects/${projectId}/templates`, input);
+      >(`/api/v1/projects/${projectId}/templates`, input);
       return response.data.data.template;
     },
     onMutate: () => {
@@ -82,7 +82,7 @@ export function useDeleteTemplate(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (templateId: string) => {
-      await api.delete(`/projects/${projectId}/templates/${templateId}`);
+      await api.delete(`/api/v1/projects/${projectId}/templates/${templateId}`);
       return templateId;
     },
     onMutate: () => {
@@ -121,7 +121,7 @@ export function useApplyTemplate(projectId: string) {
           task_count: number;
           dependency_count: number;
         }>
-      >(`/projects/${projectId}/templates/${templateId}/apply`, body);
+      >(`/api/v1/projects/${projectId}/templates/${templateId}/apply`, body);
       return response.data.data;
     },
     onMutate: () => {
@@ -129,8 +129,18 @@ export function useApplyTemplate(projectId: string) {
     },
     onSuccess: (data) => {
       toast.dismiss("template-apply");
-      // Invalidate schedules list so the new schedule appears
-      queryClient.invalidateQueries({ queryKey: ["schedules", projectId] });
+      // Ensure list updates immediately even if the schedules query is inactive.
+      queryClient.setQueryData<Schedule[]>(
+        ["schedules", projectId],
+        (current = []) => {
+          const exists = current.some((s) => s.id === data.schedule.id);
+          return exists ? current : [data.schedule, ...current];
+        }
+      );
+      queryClient.invalidateQueries({
+        queryKey: ["schedules", projectId],
+        refetchType: "all",
+      });
       toast.success(
         `Created "${data.schedule.name}" with ${data.task_count} tasks`
       );

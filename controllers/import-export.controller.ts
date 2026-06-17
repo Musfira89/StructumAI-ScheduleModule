@@ -3,6 +3,7 @@ import { z, ZodError } from "zod";
 import {
   apiCreated,
   apiError,
+  apiFromError,
   apiNotFound,
   apiSuccess,
   apiValidationError,
@@ -98,7 +99,7 @@ export const importExportController = {
       return apiCreated(preview, "Import preview ready");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "IMPORT_ERROR");
+      return apiFromError(err, 500, "IMPORT_ERROR");
     }
   },
 
@@ -121,7 +122,7 @@ export const importExportController = {
       if (!job) return apiNotFound("Import job");
       return apiSuccess(job, "Import status loaded");
     } catch (err) {
-      return apiError((err as Error).message, 500, "IMPORT_STATUS_ERROR");
+      return apiFromError(err, 500, "IMPORT_STATUS_ERROR");
     }
   },
 
@@ -191,7 +192,7 @@ export const importExportController = {
       return apiSuccess(result, "Export ready");
     } catch (err) {
       if (err instanceof ZodError) return apiValidationError(err);
-      return apiError((err as Error).message, 500, "EXPORT_ERROR");
+      return apiFromError(err, 500, "EXPORT_ERROR");
     }
   },
 };

@@ -23,6 +23,10 @@ async function prepareRuntimeSchema() {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Schedule lives in its own schema so its `tasks` and other tables
+    // don't collide with API tables in the shared structum_ai_dev_db.
+    await client.query(`CREATE SCHEMA IF NOT EXISTS schedule;`);
+    await client.query(`SET LOCAL search_path TO schedule, public;`);
     await client.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
     await client.query(`
       CREATE TABLE IF NOT EXISTS calendars (
@@ -219,6 +223,25 @@ async function prepareRuntimeSchema() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    // Links schedule tasks to docs in public.documents (the API's table).
+    // No FK on document_id — plans/schedule do not own that row's lifecycle.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS task_documents (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL,
+        task_uid UUID NOT NULL REFERENCES tasks(task_uid) ON DELETE CASCADE,
+        document_id UUID NOT NULL,
+        attached_by TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (task_uid, document_id)
+      );
+    `);
+    await client.query(
+      `CREATE INDEX IF NOT EXISTS idx_task_documents_task ON task_documents(task_uid);`
+    );
+    await client.query(
+      `CREATE INDEX IF NOT EXISTS idx_task_documents_doc ON task_documents(document_id);`
+    );
 
     await client.query(`
       ALTER TABLE calendars

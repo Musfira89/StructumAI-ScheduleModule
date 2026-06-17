@@ -39,7 +39,6 @@ export function parseDuration(value: string, hoursPerDay = 8) {
 export function parseGridDate(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return { date: null as Date | null, error: null as string | null };
-
   if (trimmed.includes("T")) {
     const parsed = new Date(trimmed);
     if (Number.isNaN(parsed.getTime())) {

@@ -325,7 +325,14 @@ export function ImportExportControls({
     if (taskUids.length > 0) {
       params.set("task_uids", taskUids.join(","));
     }
-    return `/schedule/${projectId}/${scheduleId}/report?${params.toString()}`;
+    const query = params.toString();
+    if (typeof window !== "undefined") {
+      const currentPath = window.location.pathname.replace(/\/$/, "");
+      const reportPath = currentPath.endsWith("/report") ? currentPath : `${currentPath}/report`;
+      return `${reportPath}?${query}`;
+    }
+
+    return `/schedule/${encodeURIComponent(projectId)}/${encodeURIComponent(scheduleId)}/report?${query}`;
   }
 
   /* ── API: upload preview ── */
@@ -341,7 +348,7 @@ export function ImportExportControls({
       const form = new FormData();
       form.append("file", nextFile);
       const res = await api.post<ApiEnvelope<ImportPreview>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import`,
         form,
         { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 }
       );
@@ -368,7 +375,7 @@ export function ImportExportControls({
     });
     try {
       const res = await api.post<ApiEnvelope<ImportJob>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import`,
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import`,
         { job_id: preview.job.id, mapping, hours_per_day: hoursPerDay },
         { timeout: 180000 }
       );
@@ -407,7 +414,7 @@ export function ImportExportControls({
     // tasks and a recalculation pass can easily exceed the old 16-second limit.
     for (let i = 0; i < 90; i++) {
       const res = await api.get<ApiEnvelope<ImportJob>>(
-        `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
+        `/api/v1/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
       );
       const job = res.data.data;
       if (job.status === "completed" || job.status === "failed") return job;
@@ -415,7 +422,7 @@ export function ImportExportControls({
     }
     // Final check after timeout
     const res = await api.get<ApiEnvelope<ImportJob>>(
-      `/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
+      `/api/v1/projects/${projectId}/schedules/${scheduleId}/import/status/${jobId}`
     );
     return res.data.data;
   }
@@ -433,12 +440,12 @@ export function ImportExportControls({
     setLastExportUrl(null);
     const scopeLabel = getScopeLabel(scope);
     const { detailPages, modeLabel } = getPdfMode(scope, taskUids.length);
-    toast.loading(
-      exportFormat === "pdf"
-        ? "Preparing printable report…"
-        : "Preparing your export…",
-      { id: "export-loading", duration: Infinity }
-    );
+    if (exportFormat !== "pdf") {
+      toast.loading("Preparing your export…", {
+        id: "export-loading",
+        duration: Infinity,
+      });
+    }
     try {
       if (exportFormat === "pdf") {
         const reportUrl = buildPdfReportUrl(taskUids, scope, detailPages);
@@ -453,11 +460,10 @@ export function ImportExportControls({
           themeLabel: pdfThemeMode === "light" ? "Light" : "Dark",
           showWorkingHours: pdfShowWorkingHours,
         });
-        toast.dismiss("export-loading");
         toast.success("Printable report ready. Review it, then print or save as PDF.");
       } else {
         const res = await api.post<ApiEnvelope<ExportResult>>(
-          `/projects/${projectId}/schedules/${scheduleId}/export`,
+          `/api/v1/projects/${projectId}/schedules/${scheduleId}/export`,
           {
             format: exportFormat,
             columns: visibleColumnFields,
