@@ -49,3 +49,14 @@ node_modules/
 /playwright/.auth/
 client_notes.txt
 schedule_plan.txt
+
+# Internal integration guides — contain live secrets (JWT_SECRET, DB creds).
+# Never commit these.
+MODULE_PLATFORM_INTEGRATION_GUIDE.txt
+SCHEDULE_MODULE_PLATFORM_CONNECTION_GUIDE.txt
+*INTEGRATION_GUIDE.txt
+*CONNECTION_GUIDE.txt
+
+# External platform repos dropped in for reference — not part of this module.
+/StructumAI-web
+/StructumAI-api

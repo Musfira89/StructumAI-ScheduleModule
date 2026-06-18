@@ -1,11 +1,12 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { PoolClient } from "pg";
-import pool from "./index";
+import pool, { DB_SCHEMA } from "./index";
 
 const STORAGE_FILE = path.join(process.cwd(), "db", "data", "scheduler.json");
 const DEFAULT_TENANT_ID =
   process.env.DEV_TENANT_ID?.trim() || "11111111-1111-1111-1111-111111111111";
+const DEFAULT_PROJECT_ID = "11111111-1111-1111-1111-111111111111";
 
 let readyPromise: Promise<void> | null = null;
 
@@ -23,10 +24,15 @@ async function prepareRuntimeSchema() {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    // Schedule lives in its own schema so its `tasks` and other tables
-    // don't collide with API tables in the shared structum_ai_dev_db.
-    await client.query(`CREATE SCHEMA IF NOT EXISTS schedule;`);
-    await client.query(`SET LOCAL search_path TO schedule, public;`);
+    // On the shared platform DB the scheduling tables live in their own
+    // `schedule` schema so they don't collide with the API's public.* tables.
+    // Locally (DB_SCHEMA=public) we stay in public so existing data is read.
+    if (DB_SCHEMA !== "public") {
+      await client.query(`CREATE SCHEMA IF NOT EXISTS ${DB_SCHEMA};`);
+    }
+    await client.query(
+      `SET LOCAL search_path TO ${DB_SCHEMA === "public" ? "public" : `${DB_SCHEMA}, public`};`
+    );
     await client.query(`CREATE EXTENSION IF NOT EXISTS pgcrypto;`);
     await client.query(`
       CREATE TABLE IF NOT EXISTS calendars (
@@ -308,29 +314,67 @@ async function prepareRuntimeSchema() {
       `);
     }
 
-    const legacyImportMarker = await client.query(
-      `
-        SELECT 1
-        FROM scheduler_runtime_meta
-        WHERE key = 'legacy_json_import_v1'
-        LIMIT 1
-      `
-    );
-    if (legacyImportMarker.rowCount === 0) {
-      const importCounts = await migrateLegacyJsonStore(client);
+    // ── Demo / seed data ─────────────────────────────────────────
+    // Seed the bundled dummy schedules (db/data/scheduler.json) when EITHER:
+    //   • DB_SCHEMA = public        → local standalone dev, OR
+    //   • SEED_DEMO_DATA = "true"   → an explicit demo/UAT deploy on the shared DB.
+    // Imported rows are tagged with DEFAULT_TENANT_ID (= DEV_TENANT_ID) and, when
+    // DEMO_PROJECT_ID is set, re-pointed at that REAL project so the tester can open
+    // them from the platform. A normal production deploy (DB_SCHEMA=schedule, no
+    // flag) seeds nothing. The import is idempotent via the marker below.
+    const wantDemoSeed =
+      DB_SCHEMA === "public" || process.env.SEED_DEMO_DATA === "true";
+
+    if (wantDemoSeed) {
+      const legacyImportMarker = await client.query(
+        `SELECT 1 FROM scheduler_runtime_meta WHERE key = 'legacy_json_import_v1' LIMIT 1`
+      );
+      if (legacyImportMarker.rowCount === 0) {
+        const importCounts = await migrateLegacyJsonStore(client);
+        await client.query(
+          `INSERT INTO scheduler_runtime_meta (key, value)
+           VALUES ($1, $2::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+          [
+            "legacy_json_import_v1",
+            JSON.stringify({ imported_at: new Date().toISOString(), ...importCounts }),
+          ]
+        );
+      }
+    }
+
+    // LOCAL DEV ONLY: the standalone module has no platform `projects` table, but
+    // the home picker reads public.projects. Provision a minimal one + a Default
+    // Project so local data is reachable. NEVER done on the shared platform DB —
+    // there the platform owns projects (RLS + created_by/tenant FKs); a demo/UAT
+    // deploy instead points the imported schedules at a real project via
+    // DEMO_PROJECT_ID, so we don't write to the platform's projects table at all.
+    if (DB_SCHEMA === "public") {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS public.projects (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          tenant_id UUID NOT NULL,
+          name TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          location TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
       await client.query(
-        `
-          INSERT INTO scheduler_runtime_meta (key, value)
-          VALUES ($1, $2::jsonb)
-          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
-        `,
-        [
-          "legacy_json_import_v1",
-          JSON.stringify({
-            imported_at: new Date().toISOString(),
-            ...importCounts,
-          }),
-        ]
+        `INSERT INTO public.projects (id, tenant_id, name, status)
+         VALUES ($1, $2, 'Default Project', 'active')
+         ON CONFLICT (id) DO NOTHING`,
+        [DEFAULT_PROJECT_ID, DEFAULT_TENANT_ID]
+      );
+      await client.query(
+        `INSERT INTO public.projects (id, tenant_id, name, status)
+         SELECT DISTINCT s.project_id, s.tenant_id,
+                'Project ' || left(s.project_id::text, 8), 'active'
+         FROM schedules s
+         WHERE s.project_id <> $1
+         ON CONFLICT (id) DO NOTHING`,
+        [DEFAULT_PROJECT_ID]
       );
     }
 
@@ -370,6 +414,20 @@ async function migrateLegacyJsonStore(client: PoolClient) {
   const baselineTasks = Array.isArray(parsed.baselineTasks) ? parsed.baselineTasks : [];
   const importJobs = Array.isArray(parsed.importJobs) ? parsed.importJobs : [];
   const templates = Array.isArray(parsed.templates) ? parsed.templates : [];
+
+  // Demo/UAT only: re-point every imported row at a REAL platform project so the
+  // tester can open the data (tenant is already remapped via normalizeTenantId).
+  // DEMO_PROJECT_ID must be an existing project id for DEV_TENANT_ID's tenant.
+  const demoProjectId = process.env.DEMO_PROJECT_ID?.trim();
+  if (demoProjectId) {
+    for (const coll of [calendars, schedules, tasks, dependencies, importJobs, baselines]) {
+      for (const row of coll) {
+        if (row && typeof row === "object" && "project_id" in row) {
+          (row as { project_id?: string }).project_id = demoProjectId;
+        }
+      }
+    }
+  }
 
   for (const calendar of calendars) {
     await client.query(

@@ -1,14 +1,21 @@
-// GET /api/v1/projects
-// Returns all projects for the current tenant from the shared `projects` table.
-// Used by the ProjectSwitcher to populate the search list.
+// GET  /api/v1/projects  → list projects for the current tenant
+// POST /api/v1/projects  → create a project (used by the home picker)
+// Reads/writes the `public.projects` table (locally this is the module's own
+// seeded table; on the shared platform DB it is the platform's table).
 
 import type { NextRequest } from "next/server";
 import pool from "@/db";
-import { ok, getRequestContext, fromError } from "@/lib/api-response";
+import { ensureRuntimeSchema } from "@/db/runtime-schema";
+import { ok, fail, getRequestContext, fromError } from "@/lib/api-response";
 
 export async function GET(request: NextRequest) {
   try {
     const { tenantId } = getRequestContext(request);
+
+    // Ensure the schema (and, for local dev, the seeded public.projects table)
+    // exists before querying. On the shared platform DB this is a no-op after
+    // the first call and never creates a projects table (DB_SCHEMA=schedule).
+    await ensureRuntimeSchema();
 
     const result = await pool.query<{
       id: string;
@@ -39,6 +46,33 @@ export async function GET(request: NextRequest) {
       );
       return ok([], "Schema not provisioned");
     }
+    return fromError(err);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const { tenantId } = getRequestContext(request);
+    const body = (await request.json().catch(() => ({}))) as { name?: string };
+    const name = (body.name ?? "").trim();
+    if (!name) return fail("Project name is required", 422, "VALIDATION_ERROR");
+
+    await ensureRuntimeSchema();
+
+    const result = await pool.query<{
+      id: string;
+      name: string;
+      status: string;
+      location: string | null;
+    }>(
+      `INSERT INTO public.projects (tenant_id, name, status)
+       VALUES ($1, $2, 'active')
+       RETURNING id, name, status, location`,
+      [tenantId, name.slice(0, 200)]
+    );
+
+    return ok(result.rows[0], "Project created");
+  } catch (err) {
     return fromError(err);
   }
 }
