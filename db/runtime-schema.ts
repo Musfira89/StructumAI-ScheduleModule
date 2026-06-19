@@ -429,6 +429,15 @@ async function migrateLegacyJsonStore(client: PoolClient) {
     }
   }
 
+  // Some schedules/tasks may point at a calendar that wasn't exported (e.g. an
+  // archived one). Those refs would violate the calendars(id) FK and abort the
+  // whole import, so null them out — the engine falls back to a standard calendar.
+  const importedCalendarIds = new Set(
+    calendars.map((c: { id?: string }) => c.id).filter(Boolean)
+  );
+  const resolveCalendarId = (id: string | null | undefined) =>
+    id && importedCalendarIds.has(id) ? id : null;
+
   for (const calendar of calendars) {
     await client.query(
       `
@@ -501,7 +510,7 @@ async function migrateLegacyJsonStore(client: PoolClient) {
         schedule.name,
         toDateOnly(schedule.project_start_date),
         schedule.timezone ?? "UTC",
-        schedule.default_calendar_id ?? null,
+        resolveCalendarId(schedule.default_calendar_id),
         Number(schedule.critical_threshold ?? 0),
         stringifyJson(schedule.view_state ?? {}),
         schedule.archived_at ?? null,
@@ -621,7 +630,7 @@ async function migrateLegacyJsonStore(client: PoolClient) {
         task.finish_at ?? null,
         Boolean(task.is_milestone),
         Boolean(task.is_summary),
-        task.calendar_id ?? null,
+        resolveCalendarId(task.calendar_id),
         task.constraint_type ?? "ASAP",
         task.constraint_date ?? null,
         task.deadline ?? null,
