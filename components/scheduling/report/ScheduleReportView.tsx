@@ -803,7 +803,7 @@ export function ScheduleReportView({
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src="/sc-logo.png"
+                      src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/sc-logo.png`}
                       alt=""
                       style={{ height: 14, width: "auto", objectFit: "contain", display: "block", filter: "brightness(0)" }}
                     />
@@ -1282,7 +1282,7 @@ export function ScheduleReportView({
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src="/sc-logo.png"
+                        src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/sc-logo.png`}
                         alt="Company logo"
                         style={{
                           maxHeight: 90,

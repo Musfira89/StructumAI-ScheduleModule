@@ -171,7 +171,7 @@ export default function SchedulePage({ params }: PageProps) {
         {/* Left — brand logo + name */}
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/sc-logo.png" alt="Structum" className="h-9 w-auto object-contain" style={{ display: "block" }} />
+          <img src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/sc-logo.png`} alt="Structum" className="h-9 w-auto object-contain" style={{ display: "block" }} />
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>

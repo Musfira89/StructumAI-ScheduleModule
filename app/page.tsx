@@ -2,9 +2,13 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Check, Loader2, Pencil, Plus, ChevronRight, X, Trash2 } from "lucide-react";
+import { Check, Loader2, Pencil, ChevronRight, X, Trash2 } from "lucide-react";
 import api from "@/lib/api-client";
 import { ThemeToggle } from "@/components/ThemeToggle";
+
+// Static assets live under the app's base path (e.g. /schedule) in production,
+// so a plain "/sc-logo.png" would 404. Prefix every asset URL with it.
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 interface Project {
   id: string;
@@ -25,9 +29,6 @@ function ProjectPicker() {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [busy, setBusy] = useState(false);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -70,28 +71,6 @@ function ProjectPicker() {
       return changed ? next : prev;
     });
   }, [projects]);
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newName.trim();
-    if (!name || busy) return;
-    setBusy(true);
-    try {
-      const res = await api.post<Envelope<Project>>("/api/v1/projects", { name });
-      const created = res.data?.data;
-      setNewName("");
-      setCreating(false);
-      if (created?.id) {
-        router.push(`/schedule/${created.id}`);
-        return;
-      }
-      await load();
-    } catch {
-      /* ignore */
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function startRename(p: Project) {
     setRenamingId(p.id);
@@ -138,7 +117,6 @@ function ProjectPicker() {
     if (ids.length === 0) return;
     setConfirmBulk(false);
     setDeleting(true);
-    // Optimistic: drop them from the list immediately.
     const prev = projects;
     setProjects((list) => list.filter((p) => !selectedIds.has(p.id)));
     try {
@@ -160,7 +138,7 @@ function ProjectPicker() {
       <header className="scheduler-header flex h-16 shrink-0 items-center justify-between px-5">
         <div className="flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/sc-logo.png" alt="Structum" className="h-9 w-auto object-contain" style={{ display: "block" }} />
+          <img src={`${BASE_PATH}/sc-logo.png`} alt="Structum" className="h-9 w-auto object-contain" style={{ display: "block" }} />
           <span className="text-[13px] font-semibold tracking-tight" style={{ color: "var(--text-primary)" }}>
             Structum Scheduling
           </span>
@@ -169,94 +147,40 @@ function ProjectPicker() {
       </header>
 
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
-        {/* Heading + actions */}
+        {/* Heading + bulk actions */}
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight" style={{ color: "var(--text-bright)" }}>
               Projects
             </h1>
             <p className="mt-1 text-sm" style={{ color: "var(--text-tertiary)" }}>
-              Select a project to open its schedules, or create a new one.
+              Select a project to open its schedules.
             </p>
           </div>
 
-          {!creating && (
+          {selectedCount > 0 && (
             <div className="flex flex-wrap items-center gap-2">
-              {selectedCount > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmBulk(true)}
-                    disabled={deleting}
-                    className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-semibold disabled:opacity-50"
-                    style={{ background: "rgba(245,101,101,0.10)", color: "var(--color-error)", border: "1px solid rgba(245,101,101,0.32)" }}
-                  >
-                    {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                    Delete ({selectedCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedIds(new Set())}
-                    className="flex h-9 items-center rounded-lg px-3 text-sm font-medium"
-                    style={{ background: "var(--bg-panel)", color: "var(--text-secondary)", border: "1px solid var(--border-default)" }}
-                  >
-                    Clear
-                  </button>
-                </>
-              )}
               <button
                 type="button"
-                onClick={() => { setCreating(true); setNewName(""); }}
-                className="flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold"
-                style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
+                onClick={() => setConfirmBulk(true)}
+                disabled={deleting}
+                className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-semibold disabled:opacity-50"
+                style={{ background: "rgba(245,101,101,0.10)", color: "var(--color-error)", border: "1px solid rgba(245,101,101,0.32)" }}
               >
-                <Plus className="h-3.5 w-3.5" />
-                New Project
+                {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                Delete ({selectedCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="flex h-9 items-center rounded-lg px-3 text-sm font-medium"
+                style={{ background: "var(--bg-panel)", color: "var(--text-secondary)", border: "1px solid var(--border-default)" }}
+              >
+                Clear
               </button>
             </div>
           )}
         </div>
-
-        {/* Create form */}
-        {creating && (
-          <form
-            onSubmit={handleCreate}
-            className="mb-6 flex flex-wrap items-end gap-3 rounded-xl p-5"
-            style={{ background: "var(--bg-panel)", border: "1px solid var(--border-default)" }}
-          >
-            <div className="flex min-w-[200px] flex-1 flex-col gap-1.5">
-              <label className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-tertiary)" }}>
-                Project name
-              </label>
-              <input
-                autoFocus
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g. Downtown Tower"
-                maxLength={200}
-                className="h-9 rounded-lg px-3 text-sm outline-none"
-                style={{ background: "var(--bg-input)", border: "1px solid var(--border-default)", color: "var(--text-primary)" }}
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={busy || !newName.trim()}
-              className="flex h-9 items-center gap-2 rounded-lg px-5 text-sm font-semibold disabled:opacity-50"
-              style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
-            >
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-              Create
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreating(false)}
-              className="flex h-9 items-center rounded-lg px-3 text-sm font-medium"
-              style={{ background: "var(--bg-input)", color: "var(--text-primary)", border: "1px solid var(--border-default)" }}
-            >
-              Cancel
-            </button>
-          </form>
-        )}
 
         {/* States */}
         {loading ? (
@@ -266,17 +190,12 @@ function ProjectPicker() {
             <span className="text-sm" style={{ color: "var(--text-secondary)" }}>Loading projects…</span>
           </div>
         ) : projects.length === 0 ? (
-          <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 rounded-xl text-center"
+          <div className="flex min-h-[240px] flex-col items-center justify-center gap-2 rounded-xl text-center"
             style={{ background: "var(--bg-panel)", border: "1px dashed var(--border-default)" }}>
-            <div className="text-sm font-semibold" style={{ color: "var(--text-secondary)" }}>No projects yet</div>
-            <button
-              type="button"
-              onClick={() => { setCreating(true); setNewName(""); }}
-              className="flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold"
-              style={{ background: "var(--brand-teal)", color: "#0A1A1A" }}
-            >
-              <Plus className="h-3.5 w-3.5" /> Create your first project
-            </button>
+            <div className="text-sm font-semibold" style={{ color: "var(--text-secondary)" }}>No projects found</div>
+            <p className="max-w-sm text-xs" style={{ color: "var(--text-tertiary)" }}>
+              Create a project in Structum to start scheduling — it will appear here automatically.
+            </p>
           </div>
         ) : (
           <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
@@ -293,7 +212,6 @@ function ProjectPicker() {
                   }}
                 >
                   <div className="flex items-start gap-3">
-                    {/* Selection checkbox */}
                     <button
                       type="button"
                       onClick={() => toggleSelect(p.id)}
@@ -308,7 +226,6 @@ function ProjectPicker() {
                       {isSelected && <Check className="h-3 w-3" style={{ color: "#0A1A1A" }} strokeWidth={3} />}
                     </button>
 
-                    {/* Name or rename input */}
                     {isRenaming ? (
                       <input
                         ref={renameRef}
@@ -329,7 +246,6 @@ function ProjectPicker() {
                       </div>
                     )}
 
-                    {/* Rename pencil (hidden while renaming) */}
                     {!isRenaming && (
                       <button
                         type="button"
@@ -343,7 +259,6 @@ function ProjectPicker() {
                     )}
                   </div>
 
-                  {/* Save / Cancel shown BELOW the field while renaming */}
                   {isRenaming && (
                     <div className="flex items-center gap-2">
                       <button
@@ -367,7 +282,6 @@ function ProjectPicker() {
                     </div>
                   )}
 
-                  {/* Open */}
                   {!isRenaming && (
                     <button
                       type="button"
@@ -405,10 +319,10 @@ function ProjectPicker() {
               </div>
               <div>
                 <div className="text-sm font-semibold" style={{ color: "var(--text-bright)" }}>
-                  Delete {selectedCount} project{selectedCount === 1 ? "" : "s"}
+                  Remove {selectedCount} project{selectedCount === 1 ? "" : "s"} from the list
                 </div>
                 <div className="mt-0.5 text-xs" style={{ color: "var(--text-tertiary)" }}>
-                  They’ll be removed from this list. Schedules inside are not deleted.
+                  This hides them here. Schedules inside are not deleted.
                 </div>
               </div>
             </div>
@@ -427,7 +341,7 @@ function ProjectPicker() {
                 className="h-9 rounded-lg px-4 text-sm font-semibold"
                 style={{ background: "var(--color-error)", color: "var(--danger-solid-fg, #fff)" }}
               >
-                Delete {selectedCount}
+                Remove {selectedCount}
               </button>
             </div>
           </div>
